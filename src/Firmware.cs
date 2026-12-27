@@ -18,8 +18,12 @@ namespace LenovoPowerSwitch
         int[] ReadFanLadder();
         /// <summary>Only followed in custom mode.</summary>
         void WriteFanTable(byte[] levels);
-        /// <summary>Gives the custom mode the power limits of one of the three modes, and tells the ones of the processor.</summary>
-        void UsePowerOf(PowerMode mode, out int? sustainedWatts, out int? boostWatts);
+        /// <summary>The limits that the custom mode has on this PC; may be empty.</summary>
+        IReadOnlyList<PowerRange> ReadPowerRanges();
+        /// <summary>Only followed in custom mode.</summary>
+        void WritePower(PowerLimit limit, int value);
+        /// <summary>The value kept by the firmware; null when it does not say.</summary>
+        int? ReadPower(PowerLimit limit);
     }
 
     /// <summary>
@@ -32,18 +36,10 @@ namespace LenovoPowerSwitch
         private const uint CpuTemperature = 0x05040000, GpuTemperature = 0x05050000,
             CpuFan = 0x04030001, GpuFan = 0x04030002;
 
-        // Power limits, without their mode byte (0x0000MM00).
-        private const uint Sustained = 0x01020000, Boost = 0x01010000;
-        private static readonly uint[] PowerLimits =
-        {
-            Sustained, Boost, 0x01030000 /* peak */, 0x01060000 /* with the graphics card busy */, 0x01070000 /* boost time */,
-            0x01050000 /* whole chip */, 0x01040000 /* temperature */,
-            0x02010000, 0x02020000, 0x02030000, 0x02040000, 0x020B0000 // graphics card
-        };
-
         private readonly ManagementObject _gameZone, _other;
         private int[] _ladder;
         private bool _ladderRead;
+        private PowerRange[] _ranges;
 
         /// <exception cref="InvalidOperationException">This PC has no such interface.</exception>
         public Firmware()
@@ -142,23 +138,45 @@ namespace LenovoPowerSwitch
             }
         }
 
-        public void UsePowerOf(PowerMode mode, out int? sustainedWatts, out int? boostWatts)
+        public IReadOnlyList<PowerRange> ReadPowerRanges()
         {
-            const uint Custom = 0xFF00;
-            uint source = (uint)mode << 8;
-            var limits = new Dictionary<uint, long[]>();
+            if (_ranges != null) return _ranges;
+            // The identifiers of these tables have the mode in their second byte: 0x0202FF00 is GpuPower in custom mode.
+            var ranges = new Dictionary<uint, PowerRange>();
             foreach (var row in Rows("LENOVO_CAPABILITY_DATA_01"))
                 using (row)
-                    limits[Convert.ToUInt32(row["IDs"])] = new[] { Convert.ToInt64(row["DefaultValue"]), Convert.ToInt64(row["MinValue"]), Convert.ToInt64(row["MaxValue"]) };
-            foreach (uint id in PowerLimits)
-            {
-                // The factory value of that mode, inside the range that the firmware gives for the custom mode.
-                if (!limits.TryGetValue(id | source, out var factory) || !limits.TryGetValue(id | Custom, out var range)) continue;
-                if (range[2] <= range[1] || factory[0] < 0 || factory[0] == 0 && id < 0x02000000) continue;
-                WriteFeature(id, (uint)Math.Max(range[1], Math.Min(range[2], factory[0])));
-            }
-            sustainedWatts = Plausible(ReadFeature(Sustained), 300);
-            boostWatts = Plausible(ReadFeature(Boost), 300);
+                {
+                    uint id = Convert.ToUInt32(row["IDs"]), limit = id & 0xFFFF0000;
+                    if ((id & 0xFF) != 0 || !Enum.IsDefined(typeof(PowerLimit), limit)) continue;
+                    if (!ranges.TryGetValue(limit, out var range)) ranges[limit] = range = new PowerRange { Limit = (PowerLimit)limit };
+                    var mode = (PowerMode)(id >> 8 & 0xFF);
+                    if (Array.IndexOf(PowerModes.All, mode) >= 0) range.Factory[mode] = Convert.ToInt32(row["DefaultValue"]);
+                    if (mode != PowerMode.Custom) continue;
+                    range.Min = Convert.ToInt32(row["MinValue"]);
+                    range.Max = Convert.ToInt32(row["MaxValue"]);
+                    range.Step = Convert.ToInt32(row["Step"]);
+                }
+            foreach (var row in Rows("LENOVO_DISCRETE_DATA"))
+                using (row)
+                {
+                    uint id = Convert.ToUInt32(row["IDs"]);
+                    if ((id & 0xFFFF) == (uint)PowerMode.Custom << 8 && ranges.TryGetValue(id & 0xFFFF0000, out var range))
+                        range.Values = range.Values.Concat(new[] { Convert.ToInt32(row["Value"]) }).ToArray();
+                }
+            return _ranges = ranges.Values.Where(range => range.Max > range.Min && range.Min >= 0).ToArray();
+        }
+
+        public void WritePower(PowerLimit limit, int value)
+        {
+            var range = ReadPowerRanges().FirstOrDefault(r => r.Limit == limit);
+            if (range == null || range.Snap(value) != value) throw new ArgumentOutOfRangeException(nameof(value), limit + " = " + value);
+            WriteFeature((uint)limit, (uint)value);
+        }
+
+        public int? ReadPower(PowerLimit limit)
+        {
+            long? value = ReadFeature((uint)limit);
+            return value >= 0 && value < 1000 ? (int)value : (int?)null;
         }
 
         private static IEnumerable<ManagementObject> Rows(string name)

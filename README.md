@@ -7,10 +7,11 @@ Change le mode de performance d'un PC portable Lenovo Legion depuis la zone de n
 | **L** sur fond vert | ECO | Mode silencieux |
 | **L** sur fond orange | Équilibré | Mode équilibré |
 | **L** sur fond rouge | Performance | Mode de performance |
+| **L** sur fond violet | Perso | Mode personnalisé |
 
-L'icône est grise si le mode est personnalisé ou illisible.
+L'icône est grise si le mode est illisible, ou personnalisé par un autre logiciel.
 
-- **Clic droit** sur l'icône : les trois modes sont directement dans le menu.
+- **Clic droit** sur l'icône : les modes sont directement dans le menu.
 - **Clic gauche** : la fenêtre, avec les trois modes et les températures du processeur et de la carte graphique.
 - L'icône suit aussi les changements faits avec Fn+Q ou Lenovo Vantage, en 2 secondes environ.
 - Comme dans Lenovo Vantage, le mode Performance n'est proposé que sur secteur.
@@ -23,7 +24,19 @@ L'icône est grise si le mode est personnalisé ou illisible.
 - **Puissance** : celle du mode en cours. Le PC ne laisse régler son ventilateur que dans son mode « personnalisé » : le programme y passe et lui donne les limites de puissance du mode choisi.
 - **Arrêter** : bouton « Désactiver », ou n'importe lequel des trois modes, ou Fn+Q. Sur batterie, le réglage est en pause.
 
-Sécurités :
+## Perso
+
+Un quatrième mode, avec tes propres puissances. « Copier » reprend celles d'ECO, d'Équilibré ou de Performance, puis chaque curseur se règle dans la plage que le PC autorise :
+
+- **Carte graphique** : puissance, température maximale, Dynamic Boost.
+- **Processeur** : puissance en jeu (quand la carte graphique travaille), seul, et en pointe.
+- Les autres valeurs suivent le mode copié.
+
+Le programme tient aussi la vitesse du ventilateur en jeu. S'il accélère trop, la carte graphique perd jusqu'à la moitié de sa marge, par pas de 5 W. Ensuite le processeur ralentit, et la carte graphique ne descend au minimum qu'en dernier. La puissance remonte quand le ventilateur le permet, sans dépasser ton réglage.
+
+« OK » à côté d'une valeur : le PC l'a gardée. « ≠ » : il en garde une autre. Lenovo Vantage peut les changer : ferme-le dans ce cas.
+
+## Sécurités
 
 - Le programme ne peut pas ralentir le ventilateur sous la courbe d'usine : la table envoyée est toujours au moins égale à celle d'usine. Si le programme plante, le PC accélère donc son ventilateur tout seul quand il chauffe.
 - Sans température ou sans vitesse de ventilateur pendant 5 secondes, ou si le ventilateur ne suit pas, il s'arrête et remet le mode normal.

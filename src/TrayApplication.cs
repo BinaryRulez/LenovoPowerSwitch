@@ -31,15 +31,16 @@ namespace LenovoPowerSwitch
             _bold = new Font(_menu.Font, FontStyle.Bold);
 
             _window.TargetRequested += target => _monitor.Request(target);
-            foreach (var mode in PowerModes.All)
+            foreach (var mode in PowerModes.Targets)
             {
                 var item = new ToolStripMenuItem(mode.Name(), LetterIcon.CreateBitmap(mode.Color(), _menu.ImageScalingSize.Width), (s, e) => Select(mode));
+                item.Visible = mode != PowerMode.Custom; // until the PC is known to allow it
                 _modeItems[mode] = item;
                 _menu.Items.Add(item);
             }
             _custom = new ToolStripMenuItem("", null, (s, e) =>
             {
-                if (_customActive) Select(_window.Target.Mode);
+                if (_customActive) Select(_window.Target.PowerSource);
                 else _monitor.Request(_window.Target);
             }) { Visible = false };
             _menu.Items.Add(_custom);
@@ -76,7 +77,11 @@ namespace LenovoPowerSwitch
             return version == null ? null : new AppUpdate(version, () => Updater.Install(version)); // it closes this copy, then starts itself
         }
 
-        private void Select(PowerMode mode) => _monitor.Request(mode);
+        private void Select(PowerMode mode)
+        {
+            if (mode == PowerMode.Custom) _monitor.Request(_window.TargetOf(mode)); // never without its settings
+            else _monitor.Request(mode);
+        }
 
         private void ShowIcon(PowerMode mode)
         {
@@ -93,13 +98,14 @@ namespace LenovoPowerSwitch
             bool custom = target != null && !target.Paused;
             ShowIcon(status.ShownMode);
             string temperatures = "CPU " + SwitchForm.Degrees(status.Cpu) + " · GPU " + SwitchForm.Degrees(status.Gpu);
-            string name = custom ? status.ShownMode.CustomName() : status.Mode.Name();
+            string name = custom ? status.ShownMode.CustomName() : status.ModeName;
             _tray.Text = name + "\n" + temperatures + (status.Fan.HasValue ? "\n" + SwitchForm.Rpm(status.Fan.Value) : ""); // 63 characters at most
             _temperatures.Text = temperatures;
             foreach (var pair in _modeItems)
                 // Same rule as Lenovo Vantage: performance only on mains power.
-                ShowItem(pair.Value, pair.Key.Name(), pair.Key == status.ShownMode, status.Error == null && (pair.Key != PowerMode.Performance || status.PluggedIn));
-            _custom.Visible = status.FanLadder != null;
+                ShowItem(pair.Value, pair.Key.Name(), pair.Key == status.ShownMode, status.Error == null && (pair.Key != PowerMode.Performance && pair.Key != PowerMode.Custom || status.PluggedIn));
+            _modeItems[PowerMode.Custom].Visible = status.FanLadder != null;
+            _custom.Visible = status.FanLadder != null && _window.Target.Mode != PowerMode.Custom;
             if (status.FanLadder != null)
                 ShowItem(_custom, _window.Target.Mode.CustomName() + " : " + SwitchForm.Describe(_window.Target, status.FanLadder), custom, status.PluggedIn || target != null);
         }

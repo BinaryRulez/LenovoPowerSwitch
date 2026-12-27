@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.0] - 2026-12-27
+
+- Nouveau mode « Perso », avec une icône L violette. Un bouton copie les puissances d'ECO, d'Équilibré ou de Performance, puis tu les règles : carte graphique, processeur, températures maximales.
+- En Perso, le programme baisse et remonte seul la puissance de la carte graphique pour tenir la vitesse du ventilateur, sans dépasser ton réglage.
+- La fenêtre montre les puissances d'usine de chaque mode, et si le PC a bien gardé les valeurs demandées.
+- La consommation réelle de la carte graphique s'affiche (cartes NVIDIA).
+- Si un autre logiciel change une puissance, elle est remise en place.
+
 ## [1.3.0] - 2026-12-27
 
 - « Sur mesure » dans chaque mode : ECO, Équilibré et Performance. L'activation garde le mode en cours, avec sa puissance et la couleur de son icône.

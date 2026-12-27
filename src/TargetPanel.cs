@@ -6,20 +6,39 @@ using System.Windows.Forms;
 
 namespace LenovoPowerSwitch
 {
-    /// <summary>The right part of the window: fan speed and temperature to hold, and the limits applied for that.</summary>
+    /// <summary>
+    /// The right part of the window: fan speed, temperature and power limits of the current mode, and what is applied.
+    /// The power limits can only be changed in the "Perso" mode; in the others, they show the factory values.
+    /// </summary>
     internal sealed class TargetPanel : Panel
     {
+        private const int FirstRow = 82, RowHeight = 30;
+        private static readonly Color Warning = Color.FromArgb(255, 190, 110);
+
+        /// <summary>A name, a slider and its value.</summary>
+        private sealed class Row
+        {
+            public TrackBar Slider;
+            public Label Name, Value;
+            public PowerLimit Limit;
+            public PowerRange Range;
+        }
+
         private readonly float _scale;
         private readonly CheckBox _switch;
-        private readonly TrackBar _fan, _celsius;
-        private readonly Label _fanText, _celsiusText;
-        private readonly Label[] _names = new Label[4], _values = new Label[4];
-        private readonly Label _title, _note;
+        private readonly Row _fan, _celsius;
+        private readonly List<Row> _power = new List<Row>();
+        private readonly List<Button> _copies = new List<Button>();
+        private readonly Label[] _names = new Label[5], _values = new Label[5];
+        private readonly Label _title, _copy, _note;
+        private readonly ToolTip _help = new ToolTip { AutoPopDelay = 15000 };
         private readonly Timer _settle = new Timer { Interval = 700 }; // a moving slider is applied once it rests
         private readonly List<Font> _fonts = new List<Font>();
-        private readonly Dictionary<PowerMode, Target> _targets = PowerModes.All.ToDictionary(mode => mode, mode => new Target { Mode = mode }.Checked());
+        private readonly Dictionary<PowerMode, Target> _targets = PowerModes.Targets.ToDictionary(mode => mode, mode => new Target { Mode = mode }.Checked());
         private PowerMode _mode = PowerMode.Performance;
         private int[] _ladder;
+        private IReadOnlyList<PowerRange> _ranges = new PowerRange[0];
+        private AppliedPower[] _applied = new AppliedPower[0];
         private bool _active, _showing;
         private DateTime _asked;
 
@@ -49,22 +68,42 @@ namespace LenovoPowerSwitch
             };
             Controls.Add(_switch);
 
-            _fanText = AddLabel("", "Segoe UI", 9.5f, 14, 48, 344, 20, Color.White);
-            _fan = AddSlider("Vitesse du ventilateur", 68, 1, FanTable.Levels, 1);
-            _celsiusText = AddLabel("", "Segoe UI", 9.5f, 14, 106, 344, 20, Color.White);
-            _celsius = AddSlider("Température maximale du processeur", 126, Target.MinCelsius, Target.MaxCelsius, 5);
+            _copy = AddLabel("", "Segoe UI", 9, 14, 50, 344, 20, SwitchForm.Muted);
+            foreach (var mode in PowerModes.All)
+            {
+                var button = new Button
+                {
+                    Text = mode.Name(), AccessibleName = "Copier " + mode.Name(), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(75, 83, 105), ForeColor = Color.White,
+                    Bounds = Area(66 + 99 * _copies.Count, 46, 94, 26), Font = NewFont("Segoe UI", 9), Visible = false,
+                };
+                button.FlatAppearance.BorderSize = 0;
+                button.Click += (s, e) => Copy(mode);
+                _help.SetToolTip(button, "Reprend les puissances d'usine du mode " + mode.Name());
+                _copies.Add(button);
+                Controls.Add(button);
+            }
 
-            AddLabel("Limites appliquées", "Segoe UI Semibold", 9.5f, 14, 168, 344, 20, Color.White);
+            _fan = AddRow("Vitesse du ventilateur", "Vitesse que le ventilateur garde. Il ne descend pas en dessous.", 1, FanTable.Levels, 1);
+            _celsius = AddRow("Chaleur processeur", "Température maximale du processeur", Target.MinCelsius, Target.MaxCelsius, 5);
+            AddPower(PowerLimit.GpuPower, "Puissance carte graph.", "Puissance maximale de la carte graphique : le réglage qui joue le plus sur les FPS et la chaleur");
+            AddPower(PowerLimit.GpuTemperature, "Chaleur carte graph.", "Température maximale de la carte graphique");
+            AddPower(PowerLimit.GpuDynamicBoost, "Dynamic Boost", "Puissance que la carte graphique peut prendre en plus quand le processeur en laisse");
+            AddPower(PowerLimit.CpuInGame, "Processeur en jeu", "Puissance du processeur quand la carte graphique travaille");
+            AddPower(PowerLimit.CpuSustained, "Processeur seul", "Puissance continue du processeur quand la carte graphique ne travaille pas");
+            AddPower(PowerLimit.CpuBoost, "Processeur en pointe", "Puissance du processeur pendant quelques secondes");
+
+            AddLabel("En ce moment", "Segoe UI Semibold", 9.5f, 14, 326, 344, 20, Color.White);
             for (int i = 0; i < _names.Length; i++)
             {
-                _names[i] = AddLabel("", "Segoe UI", 9, 14, 190 + 21 * i, 84, 20, SwitchForm.Muted);
-                _values[i] = AddLabel("", "Segoe UI", 9, 100, 190 + 21 * i, 266, 20, Color.White);
+                _names[i] = AddLabel("", "Segoe UI", 9, 14, 348 + 21 * i, 90, 20, SwitchForm.Muted);
+                _values[i] = AddLabel("", "Segoe UI", 9, 106, 348 + 21 * i, 262, 20, Color.White);
             }
-            _note = AddLabel("", "Segoe UI", 8.5f, 14, 277, 344, 44, Color.FromArgb(255, 190, 110));
+            _note = AddLabel("", "Segoe UI", 8.5f, 14, 455, 350, 40, Warning);
 
             _settle.Tick += (s, e) =>
             {
                 _settle.Stop();
+                ShowTarget(); // the sliders go to the values really allowed
                 if (_active) Requested?.Invoke(Target);
             };
             ShowSwitch(false);
@@ -88,27 +127,74 @@ namespace LenovoPowerSwitch
             return label;
         }
 
-        private TrackBar AddSlider(string name, int y, int minimum, int maximum, int step)
+        private Row AddRow(string name, string help, int minimum, int maximum, int step)
         {
-            var slider = new TrackBar
+            int y = FirstRow + RowHeight * ((_celsius == null ? _fan == null ? 0 : 1 : 2) + _power.Count);
+            var row = new Row
             {
-                AutoSize = false, Bounds = Area(6, y, 358, 32), Minimum = minimum, Maximum = maximum, TickFrequency = step,
-                SmallChange = 1, LargeChange = step, BackColor = SwitchForm.Card, AccessibleName = name,
+                Name = AddLabel(name, "Segoe UI", 9, 14, y + 4, 144, 20, Color.White),
+                Value = AddLabel("", "Segoe UI", 9, 280, y + 4, 88, 20, Color.White),
+                Slider = new TrackBar
+                {
+                    AutoSize = false, Bounds = Area(156, y, 124, 28), Minimum = minimum, Maximum = maximum, TickStyle = TickStyle.None,
+                    SmallChange = 1, LargeChange = step, BackColor = SwitchForm.Card, AccessibleName = name,
+                },
             };
-            slider.ValueChanged += (s, e) =>
+            _help.SetToolTip(row.Name, help);
+            _help.SetToolTip(row.Slider, help);
+            row.Slider.ValueChanged += (s, e) =>
             {
-                if (_showing) return;
-                _targets[_mode] = new Target { Mode = _mode, FanLevel = _fan.Value, Celsius = _celsius.Value };
-                ShowTexts();
-                _settle.Stop();
-                _settle.Start();
+                if (!_showing) Changed(row);
             };
-            Controls.Add(slider);
-            return slider;
+            Controls.Add(row.Slider);
+            return row;
         }
+
+        private void AddPower(PowerLimit limit, string name, string help)
+        {
+            var row = AddRow(name, help, 0, 1, 1);
+            row.Limit = limit;
+            row.Name.Visible = row.Value.Visible = row.Slider.Visible = false; // until the PC gives its range
+            _power.Add(row);
+        }
+
+        private void Changed(Row changed)
+        {
+            var target = Target;
+            target.FanLevel = _fan.Slider.Value;
+            target.Celsius = _celsius.Slider.Value;
+            if (changed.Range != null)
+            {
+                var power = Plan().Where(p => Array.IndexOf(PowerPlan.Adjustable, p.Key) >= 0).ToDictionary(p => p.Key, p => p.Value);
+                int value = power[changed.Limit] = changed.Range.Snap(changed.Slider.Value);
+                // The slider that moves wins: the sustained power cannot be above the boost.
+                if (changed.Limit == PowerLimit.CpuBoost && power.TryGetValue(PowerLimit.CpuSustained, out int sustained) && sustained > value)
+                    power[PowerLimit.CpuSustained] = _power.First(r => r.Limit == PowerLimit.CpuSustained).Range.Snap(value);
+                target.Power = power;
+            }
+            _targets[_mode] = target;
+            ShowTexts();
+            _settle.Stop();
+            _settle.Start();
+        }
+
+        private void Copy(PowerMode mode)
+        {
+            var target = Target;
+            target.Copied = mode;
+            target.Power = null;
+            _targets[_mode] = target;
+            _settle.Stop();
+            ShowTarget();
+            if (_active) Requested?.Invoke(Target);
+        }
+
+        private Dictionary<PowerLimit, int> Plan() => PowerPlan.For(Target, _ranges);
 
         /// <summary>The values of the mode shown.</summary>
         public Target Target => _targets[_mode];
+
+        public Target TargetOf(PowerMode mode) => _targets[mode];
 
         public void SetTargets(IEnumerable<Target> targets)
         {
@@ -121,17 +207,42 @@ namespace LenovoPowerSwitch
             _settle.Stop(); // it belonged to the other mode
             _mode = mode;
             _title.Text = _switch.AccessibleName = mode.CustomName();
+            bool own = mode == PowerMode.Custom;
+            _copy.Text = own ? "Copier" : "Puissances d'usine. Pour les changer : mode Perso.";
+            _copy.Width = Px(own ? 50 : 344);
+            foreach (var button in _copies) button.Visible = own;
+            ShowTarget();
+        }
+
+        private void ShowTarget()
+        {
             _showing = true;
-            _fan.Value = Target.FanLevel;
-            _celsius.Value = Target.Celsius;
+            _fan.Slider.Value = Target.FanLevel;
+            _celsius.Slider.Value = Target.Celsius;
+            var plan = Plan();
+            foreach (var row in _power)
+            {
+                row.Slider.Enabled = _mode == PowerMode.Custom;
+                if (row.Range != null && plan.TryGetValue(row.Limit, out int value)) row.Slider.Value = value;
+            }
             _showing = false;
             ShowTexts();
         }
 
         private void ShowTexts()
         {
-            _fanText.Text = "Ventilateur : " + (_ladder == null ? "niveau " + _fan.Value : SwitchForm.Rpm(_ladder[_fan.Value - 1]));
-            _celsiusText.Text = "Processeur : " + _celsius.Value + " °C maximum";
+            _fan.Value.Text = _ladder == null ? "niveau " + _fan.Slider.Value : SwitchForm.Rpm(_ladder[_fan.Slider.Value - 1]);
+            _celsius.Value.Text = _celsius.Slider.Value + " °C";
+            var plan = Plan();
+            foreach (var row in _power)
+            {
+                string text = plan.TryGetValue(row.Limit, out int value) ? value + (row.Limit == PowerLimit.GpuTemperature ? " °C" : " W") : "—";
+                var applied = _applied.FirstOrDefault(a => a.Limit == row.Limit);
+                bool refused = _active && applied.Refused;
+                SetText(row.Value, text + (!_active || applied.Limit == 0 || !applied.Read.HasValue ? "" : refused ? "  ≠ " + applied.Read : "  OK"));
+                row.Value.ForeColor = refused ? Warning : _mode == PowerMode.Custom ? Color.White : SwitchForm.Muted;
+                row.Name.ForeColor = _mode == PowerMode.Custom ? Color.White : SwitchForm.Muted;
+            }
         }
 
         private void ShowSwitch(bool active)
@@ -144,13 +255,27 @@ namespace LenovoPowerSwitch
 
         public void ShowStatus(Status status)
         {
-            if (_ladder == null)
+            if (_ladder == null && status.FanLadder != null)
             {
                 _ladder = status.FanLadder;
-                ShowTexts();
+                _ranges = status.PowerRanges;
+                _showing = true;
+                foreach (var row in _power)
+                {
+                    row.Range = _ranges.FirstOrDefault(r => r.Limit == row.Limit);
+                    if (row.Range == null) continue;
+                    row.Slider.Maximum = row.Range.Max;
+                    row.Slider.Minimum = row.Range.Min;
+                    row.Slider.SmallChange = Math.Max(1, row.Range.Step);
+                    row.Slider.LargeChange = Math.Max(5, row.Range.Step);
+                    row.Name.Visible = row.Value.Visible = row.Slider.Visible = true;
+                }
+                _showing = false;
+                ShowTarget();
             }
             var target = status.Target;
-            var mode = target?.Target.Mode ?? status.Mode;
+            _applied = target?.Power ?? new AppliedPower[0];
+            var mode = target?.Target.Mode ?? status.ShownMode;
             if (mode != _mode && _targets.ContainsKey(mode))
             {
                 ShowMode(mode);
@@ -159,28 +284,48 @@ namespace LenovoPowerSwitch
             // Right after a click, the reading may still be the one from before.
             if ((target != null) == _active || (DateTime.UtcNow - _asked).TotalSeconds > 4) ShowSwitch(target != null);
             _switch.Enabled = status.Error == null && (status.PluggedIn || target != null);
+            ShowTexts();
 
             if (target == null || target.Paused)
             {
-                Show(0, "Aucune", "");
+                Show(0, "Aucun réglage en place", "");
                 for (int line = 1; line < _names.Length; line++) Show(line, "", "");
-                _note.Text = target != null ? "En pause sur batterie. Reprend dès que le PC est branché." : status.PluggedIn ? "" : "Disponible sur secteur uniquement.";
+                ShowNote(target != null ? "En pause sur batterie. Reprend dès que le PC est branché." : status.PluggedIn ? "" : "Disponible sur secteur uniquement.", Warning);
                 return;
             }
-            Show(0, "Fréquence", (target.LimitMhz == 0 ? "aucune limite" : SwitchForm.Ghz(target.LimitMhz) + " maximum")
+            Show(0, "Processeur", (target.LimitMhz == 0 ? "aucune limite" : SwitchForm.Ghz(target.LimitMhz) + " maximum")
                 + (target.Mhz.HasValue ? " (mesuré : " + SwitchForm.Ghz(target.Mhz.Value) + ")" : ""));
-            Show(1, "À cause de", target.Constraint == Constraint.None ? "rien, le processeur est libre"
+            Show(1, "À cause de", target.Constraint == Constraint.None ? "rien, il est libre"
                 : target.Constraint == Constraint.Fan ? "le ventilateur (" + target.Ceiling + " °C à ne pas dépasser)"
                 : "la température (" + target.Target.Celsius + " °C)");
             Show(2, "Ventilateur", SwitchForm.Rpm(target.TargetRpm) + " minimum" + (status.Fan.HasValue ? " (mesuré : " + status.Fan.Value.ToString("N0", SwitchForm.French) + ")" : ""));
-            Show(3, "Puissance", target.SustainedWatts.HasValue ? target.SustainedWatts + " W" + (target.BoostWatts.HasValue ? ", pointes à " + target.BoostWatts + " W" : "") : "limite d'usine");
-            _note.Text = target.CannotHold ? "Impossible à tenir, même au minimum. La carte graphique chauffe sans doute trop : monte le ventilateur." : "";
+            bool pilot = target.GpuLimitWatts.HasValue;
+            Show(3, pilot ? "Carte graph." : "", pilot ? target.GpuLimitWatts + " W maximum" + (target.GpuWatts.HasValue ? " (mesuré : " + target.GpuWatts + " W)" : "") : "");
+            Show(4, pilot ? "À cause de" : "", !pilot ? "" : target.GpuLimitWatts == target.GpuMaxWatts ? "ton réglage"
+                : (target.GpuHeldByTemperature ? "sa température" : "le ventilateur") + " (" + target.GpuMaxWatts + " W autorisés)");
+
+            var refused = target.Power.Where(p => p.Refused).ToArray();
+            if (target.CannotHold) ShowNote("Impossible à tenir, même au minimum. La carte graphique chauffe sans doute trop : monte le ventilateur.", Warning);
+            else if (refused.Length > 0) ShowNote("≠ : ton PC garde une autre valeur que celle demandée. Ferme Lenovo Vantage s'il est ouvert.", Warning);
+            else ShowNote(target.Power.Any(p => p.Read.HasValue) ? "OK : valeur relue dans le PC." : "", SwitchForm.Muted);
+        }
+
+        private void ShowNote(string text, Color color)
+        {
+            _note.ForeColor = color;
+            SetText(_note, text);
         }
 
         private void Show(int line, string name, string value)
         {
-            _names[line].Text = name;
-            _values[line].Text = value;
+            _names[line].Width = Px(value == "" ? 344 : 90);
+            SetText(_names[line], name);
+            SetText(_values[line], value);
+        }
+
+        private static void SetText(Label label, string text)
+        {
+            if (label.Text != text) label.Text = text;
         }
 
         protected override void Dispose(bool disposing)
@@ -188,6 +333,7 @@ namespace LenovoPowerSwitch
             if (disposing)
             {
                 _settle.Dispose();
+                _help.Dispose();
                 foreach (var font in _fonts) font.Dispose();
             }
             base.Dispose(disposing);

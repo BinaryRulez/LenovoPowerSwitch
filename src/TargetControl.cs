@@ -1,7 +1,19 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace LenovoPowerSwitch
 {
+    /// <summary>A power limit sent to the firmware, and what it answers when asked again.</summary>
+    internal struct AppliedPower
+    {
+        public PowerLimit Limit;
+        public int Asked;
+        /// <summary>Null when the firmware does not say.</summary>
+        public int? Read;
+        public bool Refused => Read.HasValue && Read != Asked;
+    }
+
     /// <summary>What is applied right now, for the window.</summary>
     internal sealed class TargetStatus
     {
@@ -14,38 +26,48 @@ namespace LenovoPowerSwitch
         public Constraint Constraint;
         public int Ceiling;
         public bool CannotHold;
-        public int? SustainedWatts, BoostWatts;
+        public AppliedPower[] Power = new AppliedPower[0];
+        /// <summary>Power of the graphics card: the most that the user wants; the limit now; measured. Null when unknown.</summary>
+        public int? GpuMaxWatts, GpuLimitWatts, GpuWatts;
+        public bool GpuHeldByTemperature;
     }
 
     /// <summary>
     /// Holds a fan speed and a temperature: custom mode of the firmware (the only one
     /// where it follows a fan table) with the power limits of the mode chosen by the user, a fan
-    /// table for the lowest fan speed, and a processor frequency limit that follows the Governor.
+    /// table for the lowest fan speed, and a processor frequency limit that follows the Governor. In the "Perso" mode, the
+    /// power of the graphics card also follows the GpuGovernor.
     /// Whatever goes wrong, it ends with the frequency limit removed and the fans back under a factory mode.
     /// Use from one thread only.
     /// </summary>
     internal sealed class TargetControl
     {
-        private const int MissingReadings = 5, TrialSeconds = 60, StillSeconds = 40;
+        private const int MissingReadings = 5, TrialSeconds = 60, StillSeconds = 40, CheckSeconds = 30, GpuAwakeCelsius = 50;
 
         private readonly TargetFile _file;
         private readonly ICpuCap _cap;
         private readonly ICpuClock _clock;
+        private readonly IGpuMeter _meter;
         private readonly int _baseMhz;
         private readonly Func<DateTime> _now;
         private Governor _governor;
+        private GpuGovernor _gpu;
+        private double? _gpuLead;
+        private bool _gpuBlamed;
+        private int _sinceCheck;
+        private Dictionary<PowerLimit, AppliedPower> _power = new Dictionary<PowerLimit, AppliedPower>();
         private uint _applied;
         private int[] _ladder;
         private int _missing, _slow;
         private bool _paused, _tableSentAgain;
         private DateTime _started, _last;
-        private int? _sustained, _boost;
 
-        public TargetControl(TargetFile file, ICpuCap cap, ICpuClock clock, int baseMhz, Func<DateTime> now)
+        public TargetControl(TargetFile file, ICpuCap cap, ICpuClock clock, IGpuMeter meter, int baseMhz, Func<DateTime> now)
         {
             _file = file;
             _cap = cap;
             _clock = clock;
+            _meter = meter;
             _baseMhz = baseMhz;
             _now = now;
         }
@@ -83,7 +105,12 @@ namespace LenovoPowerSwitch
             try
             {
                 if (firmware.ReadMode() != PowerMode.Custom) firmware.ChangeMode(PowerMode.Custom);
-                if (!sameMode) firmware.UsePowerOf(target.Mode, out _sustained, out _boost);
+                if (!sameMode)
+                {
+                    _power.Clear();
+                    _gpu = null;
+                }
+                UsePower(firmware, target);
                 firmware.WriteFanTable(FanTable.For(target.FanLevel));
                 _governor = new Governor(target.Celsius, _ladder[target.FanLevel - 1], target.FanLevel < _ladder.Length ? _ladder[target.FanLevel] : 0, _baseMhz, _governor);
                 _started = _last = _now();
@@ -118,6 +145,9 @@ namespace LenovoPowerSwitch
         {
             bool controlled = _governor != null;
             _governor = null;
+            _gpu = null;
+            _power.Clear();
+            _meter.Rest();
             _paused = false;
             _applied = 0;
             _cap.Restore();
@@ -126,7 +156,7 @@ namespace LenovoPowerSwitch
 
         private void LeaveCustomMode(IFirmware firmware, bool pluggedIn)
         {
-            var mode = _file.Target.Mode;
+            var mode = _file.Target.PowerSource;
             if (!pluggedIn && mode == PowerMode.Performance) mode = PowerMode.Balanced; // performance needs mains power
             if (firmware?.ReadMode() == PowerMode.Custom) firmware.ChangeMode(mode);
         }
@@ -154,7 +184,11 @@ namespace LenovoPowerSwitch
             }
 
             var now = _now();
-            if ((now - _last).TotalSeconds > 15) firmware.WriteFanTable(FanTable.For(_file.Target.FanLevel)); // lost during sleep
+            if ((now - _last).TotalSeconds > 15) // lost during sleep
+            {
+                firmware.WriteFanTable(FanTable.For(_file.Target.FanLevel));
+                foreach (var power in _power.Values.ToArray()) Write(firmware, power.Limit, power.Asked);
+            }
             _last = now;
             _clock.Read(out double? mhz, out double? load);
             status.Mhz = mhz;
@@ -180,21 +214,80 @@ namespace LenovoPowerSwitch
                 _slow = 0;
             }
 
-            _governor.Add(status.Cpu.Value, status.Fan.Value, mhz, load);
+            var duty = _gpu == null ? FanDuty.Watch : StepGpu(firmware, status);
+            _governor.Add(status.Cpu.Value, status.Fan.Value, mhz, load, duty);
             if (_governor.Ignored)
             {
                 Stop(firmware, true);
                 return "Le processeur ne respecte pas la limite de fréquence de Windows.";
             }
             if (_governor.Limit != _applied) Apply(_governor.Limit);
+            if (++_sinceCheck >= CheckSeconds) CheckPower(firmware);
             if (_file.State == TargetState.Trying && (now - _started).TotalSeconds >= TrialSeconds) Save(TargetState.On);
             return null;
+        }
+
+        /// <summary>Sends the limits that are not in place yet.</summary>
+        private void UsePower(IFirmware firmware, Target target)
+        {
+            var ranges = firmware.ReadPowerRanges();
+            var plan = PowerPlan.For(target, ranges);
+            if (target.Mode == PowerMode.Custom && plan.TryGetValue(PowerLimit.GpuPower, out int max))
+            {
+                int celsius = plan.TryGetValue(PowerLimit.GpuTemperature, out int limit) ? limit : 87;
+                _gpu = new GpuGovernor(ranges.First(r => r.Limit == PowerLimit.GpuPower), max, celsius, _ladder, target.FanLevel, _gpu);
+                plan[PowerLimit.GpuPower] = _gpu.Limit;
+            }
+            foreach (var pair in plan)
+                if (!_power.TryGetValue(pair.Key, out var current) || current.Asked != pair.Value) Write(firmware, pair.Key, pair.Value);
+            _sinceCheck = 0;
+        }
+
+        private void Write(IFirmware firmware, PowerLimit limit, int value)
+        {
+            firmware.WritePower(limit, value);
+            _power[limit] = Check(firmware, limit, value);
+        }
+
+        private static AppliedPower Check(IFirmware firmware, PowerLimit limit, int asked)
+        {
+            int? read = firmware.ReadPower(limit);
+            return new AppliedPower { Limit = limit, Asked = asked, Read = read == 0 && asked != 0 ? null : read }; // 0: this one cannot be read
+        }
+
+        /// <summary>Lenovo Vantage may change the limits: they are read again from time to time, and sent again if needed.</summary>
+        private void CheckPower(IFirmware firmware)
+        {
+            _sinceCheck = 0;
+            foreach (var power in _power.Values.ToArray())
+            {
+                var now = Check(firmware, power.Limit, power.Asked);
+                if (now.Refused) Write(firmware, power.Limit, power.Asked);
+                else _power[power.Limit] = now;
+            }
+        }
+
+        /// <returns>What the processor has to do: the graphics card gives half of its range first, and the rest last.</returns>
+        private FanDuty StepGpu(IFirmware firmware, Status status)
+        {
+            // Measuring keeps the card awake: only while it is warm, so already in use.
+            if (status.Gpu >= GpuAwakeCelsius) status.GpuWatts = _meter.ReadWatts();
+            else _meter.Rest();
+            bool busy = status.GpuWatts.HasValue ? status.GpuWatts >= 30 : status.Gpu >= 60;
+            // The processor is normally the hotter one. Far hotter, it is what makes the fans run.
+            double lead = (status.Gpu ?? 0) - status.Cpu.Value;
+            _gpuLead = _gpuLead + 0.1 * (lead - _gpuLead) ?? lead;
+            _gpuBlamed = busy && _gpuLead > (_gpuBlamed ? -20 : -15);
+            _gpu.Add(status.Fan.Value, status.Gpu, status.GpuWatts, busy, _gpuBlamed, _governor.HeldByFan, _governor.Exhausted);
+            if (_power[PowerLimit.GpuPower].Asked != _gpu.Limit) Write(firmware, PowerLimit.GpuPower, _gpu.Limit);
+            if (!_gpuBlamed || _gpu.AtLowest) return FanDuty.Watch;
+            return !_gpu.GaveItsShare ? FanDuty.Release : _governor.Exhausted ? FanDuty.Hold : FanDuty.Watch;
         }
 
         public TargetStatus Describe(Status status)
         {
             if (!Active) return null;
-            var result = new TargetStatus { Target = _file.Target, Paused = _paused, SustainedWatts = _sustained, BoostWatts = _boost };
+            var result = new TargetStatus { Target = _file.Target, Paused = _paused, Power = _power.Values.ToArray() };
             if (_governor == null) return result;
             result.TargetRpm = _ladder[_file.Target.FanLevel - 1];
             result.LimitMhz = _applied;
@@ -202,6 +295,10 @@ namespace LenovoPowerSwitch
             result.Constraint = _governor.Constraint;
             result.Ceiling = _governor.Ceiling;
             result.CannotHold = _governor.CannotHold;
+            result.GpuMaxWatts = _gpu?.Max;
+            result.GpuLimitWatts = _gpu?.Limit;
+            result.GpuWatts = status.GpuWatts;
+            result.GpuHeldByTemperature = _gpu?.HeldByTemperature == true;
             return result;
         }
 

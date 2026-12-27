@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace LenovoPowerSwitch
 {
-    /// <summary>One of the three modes: a wide button, coloured when active.</summary>
+    /// <summary>One of the modes: a wide button, coloured when active.</summary>
     internal sealed class ModeButton : Button
     {
         private readonly float _scale;
@@ -72,13 +72,13 @@ namespace LenovoPowerSwitch
 
             int left = iconArea.Right + margin, width = Width - left - margin;
             Color title = Enabled ? Color.White : SwitchForm.Muted, detail = _active ? Color.White : SwitchForm.Muted;
-            string description = Detail ?? (Enabled || Mode != PowerMode.Performance ? Mode.Description() : "Disponible sur secteur uniquement");
+            string description = Detail ?? (Enabled || Mode != PowerMode.Performance && Mode != PowerMode.Custom ? Mode.Description() : "Disponible sur secteur uniquement");
             using (var bold = new Font("Segoe UI Semibold", 12.5f * _scale * 96 / 72, GraphicsUnit.Pixel))
             using (var normal = new Font("Segoe UI", 9 * _scale * 96 / 72, GraphicsUnit.Pixel))
             {
                 const TextFormatFlags Flags = TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
-                TextRenderer.DrawText(g, _active ? Text + " (actif)" : Text, bold, new Rectangle(left, Px(9), width, Px(26)), title, Flags);
-                TextRenderer.DrawText(g, description, normal, new Rectangle(left, Px(36), width, Px(20)), detail, Flags);
+                TextRenderer.DrawText(g, _active ? Text + " (actif)" : Text, bold, new Rectangle(left, Height / 2 - Px(24), width, Px(26)), title, Flags);
+                TextRenderer.DrawText(g, description, normal, new Rectangle(left, Height / 2 + Px(3), width, Px(20)), detail, Flags);
             }
         }
     }
@@ -90,6 +90,7 @@ namespace LenovoPowerSwitch
 
         private readonly List<ModeButton> _buttons = new List<ModeButton>();
         private readonly Label _cpu, _gpu, _fan, _message;
+        private readonly List<Control> _readings = new List<Control>();
         private readonly TargetPanel _panel;
         private readonly float _scale;
         private bool _wide;
@@ -99,6 +100,8 @@ namespace LenovoPowerSwitch
 
         /// <summary>The values shown in the panel for the current mode, active or not.</summary>
         public Target Target => _panel.Target;
+
+        public Target TargetOf(PowerMode mode) => _panel.TargetOf(mode);
 
         public void SetTargets(IEnumerable<Target> targets) => _panel.SetTargets(targets);
 
@@ -116,27 +119,30 @@ namespace LenovoPowerSwitch
             ClientSize = new Size(Px(360), Px(350));
 
             int y = Px(12);
-            foreach (var mode in PowerModes.All)
+            foreach (var mode in PowerModes.Targets)
             {
-                var button = new ModeButton(mode, scale) { Bounds = new Rectangle(Px(12), y, Px(336), Px(66)) };
+                var button = new ModeButton(mode, scale) { Bounds = new Rectangle(Px(12), y, Px(336), Px(66)), Visible = mode != PowerMode.Custom };
                 button.Click += (s, e) => ModeRequested?.Invoke(mode);
                 _buttons.Add(button);
                 Controls.Add(button);
-                y += Px(74);
+                if (mode != PowerMode.Custom) y += Px(74); // "Perso" comes with the panel
             }
 
+            int below = Controls.Count;
             _cpu = AddReading("Processeur", 0, y);
             _gpu = AddReading("Carte graphique", 1, y);
             _fan = AddReading("Ventilateur", 2, y);
             _message = AddLabel("", 8.5f, new Rectangle(Px(12), y + Px(68), Px(336), Px(34)), Color.FromArgb(255, 190, 110));
 
-            _panel = new TargetPanel(scale) { Bounds = new Rectangle(Px(360), Px(12), Px(PanelWidth), Px(326)), Visible = false };
+            for (int i = below; i < Controls.Count; i++) _readings.Add(Controls[i]);
+
+            _panel = new TargetPanel(scale) { Bounds = new Rectangle(Px(360), Px(12), Px(PanelWidth), Px(PanelHeight)), Visible = false };
             _panel.Requested += target => TargetRequested?.Invoke(target);
-            _panel.StopRequested += () => ModeRequested?.Invoke(_panel.Target.Mode);
+            _panel.StopRequested += () => ModeRequested?.Invoke(_panel.Target.PowerSource);
             Controls.Add(_panel);
         }
 
-        private const int PanelWidth = 372;
+        private const int PanelWidth = 372, PanelHeight = 500;
 
         private Label AddReading(string title, int column, int y)
         {
@@ -173,22 +179,25 @@ namespace LenovoPowerSwitch
             bool custom = status.Target != null && !status.Target.Paused;
             foreach (var button in _buttons)
             {
-                bool performance = button.Mode == PowerMode.Performance;
+                bool onMains = button.Mode == PowerMode.Performance || button.Mode == PowerMode.Custom;
                 button.Active = button.Mode == status.ShownMode;
-                button.Enabled = status.Error == null && (!performance || status.PluggedIn);
-                button.Detail = custom && button.Active ? "Sur mesure : " + Describe(status.Target.Target, status.FanLadder) : null;
+                button.Enabled = status.Error == null && (!onMains || status.PluggedIn);
+                button.Detail = custom && button.Active ? (button.Mode == PowerMode.Custom ? "" : "Sur mesure : ") + Describe(status.Target.Target, status.FanLadder) : null;
             }
             _cpu.Text = Degrees(status.Cpu);
             _gpu.Text = Degrees(status.Gpu);
             _fan.Text = status.Fan.HasValue ? status.Fan.Value.ToString("N0", French) : "—";
             _message.Text = status.Error
-                ?? (!custom && Array.IndexOf(PowerModes.All, status.Mode) < 0 ? "Mode actuel : " + status.Mode.Name() : "");
+                ?? (status.ShownMode == PowerMode.Unknown || status.ShownMode == PowerMode.Extreme ? "Mode actuel : " + status.ModeName : "");
             if (status.FanLadder != null && !_wide)
             {
                 _wide = true;
-                int right = Right;
-                ClientSize = new Size(Px(360 + PanelWidth + 12), ClientSize.Height);
-                if (Visible) Left = Math.Max(0, right - Width);
+                int right = Right, bottom = Bottom;
+                ClientSize = new Size(Px(360 + PanelWidth + 12), Px(PanelHeight + 24));
+                if (Visible) Location = new Point(Math.Max(0, right - Width), Math.Max(0, bottom - Height));
+                for (int i = 0; i < _buttons.Count; i++) _buttons[i].Bounds = new Rectangle(Px(12), Px(12 + 95 * i), Px(336), Px(85));
+                _buttons[_buttons.Count - 1].Visible = true;
+                foreach (var reading in _readings) reading.Top += Px(400) - Px(12) - 3 * Px(74);
                 _panel.Visible = true;
             }
             if (_wide) _panel.ShowStatus(status);
