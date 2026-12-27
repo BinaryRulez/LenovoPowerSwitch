@@ -18,8 +18,11 @@ namespace LenovoPowerSwitch
         /// <summary>The modes offered to the user, in display order.</summary>
         public static readonly PowerMode[] All = { PowerMode.Eco, PowerMode.Balanced, PowerMode.Performance };
 
-        /// <summary>One of the three modes, with a fan speed and a temperature chosen by the user.</summary>
-        public static string CustomName(this PowerMode mode) => mode.Name() + " sur mesure";
+        /// <summary>The modes that can have a fan speed and a temperature: the three modes, and "Perso" with its own power limits.</summary>
+        public static readonly PowerMode[] Targets = { PowerMode.Eco, PowerMode.Balanced, PowerMode.Performance, PowerMode.Custom };
+
+        /// <summary>One of the modes, with a fan speed and a temperature chosen by the user.</summary>
+        public static string CustomName(this PowerMode mode) => mode == PowerMode.Custom ? mode.Name() : mode.Name() + " sur mesure";
 
         public static string Name(this PowerMode mode)
         {
@@ -29,7 +32,7 @@ namespace LenovoPowerSwitch
                 case PowerMode.Balanced: return "Équilibré";
                 case PowerMode.Performance: return "Performance";
                 case PowerMode.Extreme: return "Extrême";
-                case PowerMode.Custom: return "Personnalisé";
+                case PowerMode.Custom: return "Perso";
                 default: return "Mode inconnu";
             }
         }
@@ -40,6 +43,7 @@ namespace LenovoPowerSwitch
             {
                 case PowerMode.Eco: return "Silencieux, faible consommation";
                 case PowerMode.Balanced: return "S'adapte à l'utilisation";
+                case PowerMode.Custom: return "Tes propres réglages";
                 default: return "Vitesse maximale, ventilateurs plus rapides";
             }
         }
@@ -51,6 +55,7 @@ namespace LenovoPowerSwitch
                 case PowerMode.Eco: return System.Drawing.Color.FromArgb(22, 150, 70);
                 case PowerMode.Balanced: return System.Drawing.Color.FromArgb(240, 125, 0);
                 case PowerMode.Performance: case PowerMode.Extreme: return System.Drawing.Color.FromArgb(215, 30, 40);
+                case PowerMode.Custom: return System.Drawing.Color.FromArgb(125, 80, 215);
                 default: return System.Drawing.Color.FromArgb(110, 115, 125);
             }
         }

@@ -9,16 +9,19 @@ namespace LenovoPowerSwitch
     internal sealed class Status
     {
         public PowerMode Mode;
-        public int? Cpu, Gpu, Fan;
+        public int? Cpu, Gpu, Fan, GpuWatts;
         public double? Mhz;
         public string Error;
         public bool PluggedIn;
         /// <summary>Fan speed of each level; null when the fan of this PC cannot be set.</summary>
         public int[] FanLadder;
+        /// <summary>The power limits of this PC; may be empty.</summary>
+        public IReadOnlyList<PowerRange> PowerRanges = new PowerRange[0];
         /// <summary>Null when no target is active.</summary>
         public TargetStatus Target;
-        /// <summary>For the user: with a target, the mode it is based on.</summary>
-        public PowerMode ShownMode => Target != null && !Target.Paused ? Target.Target.Mode : Mode;
+        /// <summary>For the user: with a target, the mode it is based on. Unknown when another program uses the custom mode.</summary>
+        public PowerMode ShownMode => Target != null && !Target.Paused ? Target.Target.Mode : Mode == PowerMode.Custom ? PowerMode.Unknown : Mode;
+        public string ModeName => Mode == PowerMode.Custom && ShownMode != PowerMode.Custom ? "Personnalisé ailleurs" : ShownMode.Name();
     }
 
     /// <summary>Talks to the firmware from its own thread, so that a slow answer never freezes the window.</summary>
@@ -47,7 +50,7 @@ namespace LenovoPowerSwitch
             _thread = new Thread(Run) { IsBackground = true, Name = "Firmware" };
         }
 
-        /// <summary>The last targets used, one for each mode.</summary>
+        /// <summary>The last targets used, one for each mode and for "Perso".</summary>
         public IEnumerable<Target> Targets { get; }
 
         public void Start() => _thread.Start();
@@ -80,8 +83,9 @@ namespace LenovoPowerSwitch
             Firmware firmware = null;
             bool recovered = false;
             using (var clock = new CpuClock())
+            using (var meter = new GpuMeter())
             {
-                var control = new TargetControl(_file, new CpuCap(Installer.CapBackup), clock, CpuClock.BaseMhz, () => DateTime.UtcNow);
+                var control = new TargetControl(_file, new CpuCap(Installer.CapBackup), clock, meter, CpuClock.BaseMhz, () => DateTime.UtcNow);
                 while (!_stop)
                 {
                     var status = new Status { PluggedIn = PluggedIn };
@@ -156,6 +160,7 @@ namespace LenovoPowerSwitch
             int? cpu = firmware.ReadCpuFan(), gpu = firmware.ReadGpuFan();
             status.Fan = cpu > gpu || gpu == null ? cpu : gpu; // the one that is heard
             status.FanLadder = firmware.ReadFanLadder();
+            if (status.FanLadder != null) status.PowerRanges = firmware.ReadPowerRanges();
         }
 
         private static void Quietly(Action action)

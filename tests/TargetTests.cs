@@ -21,7 +21,7 @@ namespace LenovoPowerSwitch.Tests
 
         public void Dispose() => File.Delete(_path);
 
-        private TargetControl NewControl() => new TargetControl(new TargetFile(_path), _pc, _pc, 3600, () => _pc.Now);
+        private TargetControl NewControl() => new TargetControl(new TargetFile(_path), _pc, _pc, _pc, 3600, () => _pc.Now);
 
         private string Run(int seconds, Action<Status> each = null)
         {
@@ -108,7 +108,8 @@ namespace LenovoPowerSwitch.Tests
         [Fact]
         public void Says_when_the_graphics_card_makes_it_impossible()
         {
-            _pc.GpuWatts = 150;
+            _pc.GpuDemand = 150;
+            _pc.IgnoresPower = true;
             _control.Start(_pc, new Target { FanLevel = 2, Celsius = 60 });
             bool said = false;
             Assert.Null(Run(600, s => said |= _control.Describe(s).CannotHold));
@@ -210,7 +211,7 @@ namespace LenovoPowerSwitch.Tests
             _pc.Mode = mode;
             _control.Start(_pc, new Target { Mode = mode, FanLevel = 5, Celsius = 80 });
             Assert.Equal(PowerMode.Custom, _pc.Mode);
-            Assert.Equal(mode, _pc.Power);
+            Assert.Equal(SimulatedLegion.Ranges.Single(r => r.Limit == PowerLimit.GpuPower).Factory[mode], _pc.Limits[PowerLimit.GpuPower]);
             var status = _pc.Second();
             status.Target = _control.Describe(status);
             Assert.Equal(mode, status.ShownMode);
@@ -225,7 +226,7 @@ namespace LenovoPowerSwitch.Tests
             _control.Start(_pc, new Target { Mode = PowerMode.Eco, FanLevel = 2, Celsius = 70 });
             Run(70);
             _control.Start(_pc, new Target { Mode = PowerMode.Balanced, FanLevel = 6, Celsius = 82 });
-            Assert.Equal(PowerMode.Balanced, _pc.Power);
+            Assert.Equal(70, _pc.Limits[PowerLimit.CpuSustained]);
             Run(70);
 
             var file = new TargetFile(_path);
@@ -238,7 +239,7 @@ namespace LenovoPowerSwitch.Tests
             Assert.Equal(PowerMode.Balanced, _pc.Mode);
             _control = NewControl();
             _control.Recover(_pc, true);
-            Assert.Equal(PowerMode.Balanced, _pc.Power);
+            Assert.Equal(70, _pc.Limits[PowerLimit.CpuSustained]);
         }
 
         [Fact]
