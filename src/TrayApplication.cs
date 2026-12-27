@@ -13,6 +13,7 @@ namespace LenovoPowerSwitch
         private readonly Dictionary<PowerMode, ToolStripMenuItem> _modeItems = new Dictionary<PowerMode, ToolStripMenuItem>();
         private readonly ContextMenuStrip _menu = new ContextMenuStrip();
         private readonly ToolStripMenuItem _temperatures = new ToolStripMenuItem("…") { Enabled = false };
+        private readonly ToolStripMenuItem _custom;
         private readonly Font _bold;
         private readonly NotifyIcon _tray;
         private readonly UpdateMenu _updates;
@@ -28,12 +29,16 @@ namespace LenovoPowerSwitch
             _window.ModeRequested += Select;
             _bold = new Font(_menu.Font, FontStyle.Bold);
 
+            _window.TargetRequested += target => _monitor.Request(target);
             foreach (var mode in PowerModes.All)
             {
                 var item = new ToolStripMenuItem(mode.Name(), LetterIcon.CreateBitmap(mode.Color(), _menu.ImageScalingSize.Width), (s, e) => Select(mode));
                 _modeItems[mode] = item;
                 _menu.Items.Add(item);
             }
+            _custom = new ToolStripMenuItem(PowerModes.CustomName, LetterIcon.CreateBitmap(PowerMode.Performance.Color(), _menu.ImageScalingSize.Width),
+                (s, e) => _monitor.Request(_window.Target)) { Visible = false };
+            _menu.Items.Add(_custom);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_temperatures);
             _menu.Items.Add("Ouvrir la fenêtre", null, (s, e) => _window.BringUp());
@@ -56,8 +61,8 @@ namespace LenovoPowerSwitch
 
             _monitor = new Monitor();
             _monitor.Updated += ShowStatus;
-            _monitor.ChangeFailed += (mode, reason) =>
-                _updates.Notify("Mode " + mode.Name() + " non appliqué", reason, ToolTipIcon.Warning);
+            _monitor.Failed += (title, reason) => _updates.Notify(title, reason, ToolTipIcon.Warning);
+            _window.Target = _monitor.Target;
             _monitor.Start();
         }
 
@@ -78,20 +83,27 @@ namespace LenovoPowerSwitch
 
         private void ShowStatus(Status status)
         {
-            // Same rule as Lenovo Vantage: performance only on mains power.
-            bool pluggedIn = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
-            ShowIcon(status.Mode);
+            var target = status.Target;
+            var shown = target != null && !target.Paused ? PowerMode.Performance : status.Mode;
+            ShowIcon(shown);
             string temperatures = "CPU " + SwitchForm.Degrees(status.Cpu) + " · GPU " + SwitchForm.Degrees(status.Gpu);
-            _tray.Text = "LenovoPowerSwitch : " + status.Mode.Name() + "\n" + temperatures; // 63 characters at most
+            string name = target != null && !target.Paused ? PowerModes.CustomName : status.Mode.Name();
+            _tray.Text = name + "\n" + temperatures + (status.Fan.HasValue ? "\n" + SwitchForm.Rpm(status.Fan.Value) : ""); // 63 characters at most
             _temperatures.Text = temperatures;
             foreach (var pair in _modeItems)
-            {
-                bool available = pair.Key != PowerMode.Performance || pluggedIn;
-                pair.Value.Text = pair.Key.Name() + (pair.Key == status.Mode ? " (actif)" : available ? "" : " (sur secteur uniquement)");
-                pair.Value.Font = pair.Key == status.Mode ? _bold : _menu.Font;
-                pair.Value.Enabled = status.Error == null && available;
-            }
-            _window.ShowStatus(status, pluggedIn);
+                // Same rule as Lenovo Vantage: performance only on mains power.
+                ShowItem(pair.Value, pair.Key.Name(), pair.Key == status.Mode, status.Error == null && (pair.Key != PowerMode.Performance || status.PluggedIn));
+            _custom.Visible = status.FanLadder != null;
+            if (status.FanLadder != null)
+                ShowItem(_custom, PowerModes.CustomName + " : " + SwitchForm.Describe(_window.Target, status.FanLadder), target != null && !target.Paused, status.PluggedIn);
+            _window.ShowStatus(status);
+        }
+
+        private void ShowItem(ToolStripMenuItem item, string text, bool active, bool available)
+        {
+            item.Text = text + (active ? " (actif)" : available ? "" : " (sur secteur uniquement)");
+            item.Font = active ? _bold : _menu.Font;
+            item.Enabled = available;
         }
 
         private void Exit()
