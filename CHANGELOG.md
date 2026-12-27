@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.1] - 2026-12-27
+
+- Perso : les trois puissances qui suivaient le mode copié sans être affichées ont maintenant leur curseur : marge de la carte graphique sur secteur, puissance cédée au processeur, pic du processeur. Des valeurs identiques donnent donc le même réglage, quel que soit le mode copié.
+- Le bouton « Copier » d'un mode prend sa couleur quand toutes les puissances sont identiques à ce mode.
+
 ## [1.4.0] - 2026-12-27
 
 - Nouveau mode « Perso », avec une icône L violette. Un bouton copie les puissances d'ECO, d'Équilibré ou de Performance, puis tu les règles : carte graphique, processeur, températures maximales.

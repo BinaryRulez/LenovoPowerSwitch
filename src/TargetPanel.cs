@@ -88,17 +88,20 @@ namespace LenovoPowerSwitch
             AddPower(PowerLimit.GpuPower, "Puissance carte graph.", "Puissance maximale de la carte graphique : le réglage qui joue le plus sur les FPS et la chaleur");
             AddPower(PowerLimit.GpuTemperature, "Chaleur carte graph.", "Température maximale de la carte graphique");
             AddPower(PowerLimit.GpuDynamicBoost, "Dynamic Boost", "Puissance que la carte graphique peut prendre en plus quand le processeur en laisse");
+            AddPower(PowerLimit.GpuOffsetOnMains, "Marge sur secteur", "Puissance totale ajoutée à la carte graphique quand le PC est branché");
+            AddPower(PowerLimit.GpuToCpu, "Cédée au processeur", "Puissance que la carte graphique peut céder au processeur : autant de moins pour les FPS");
             AddPower(PowerLimit.CpuInGame, "Processeur en jeu", "Puissance du processeur quand la carte graphique travaille");
             AddPower(PowerLimit.CpuSustained, "Processeur seul", "Puissance continue du processeur quand la carte graphique ne travaille pas");
             AddPower(PowerLimit.CpuBoost, "Processeur en pointe", "Puissance du processeur pendant quelques secondes");
+            AddPower(PowerLimit.CpuPeak, "Processeur, pic", "Puissance du processeur pendant un très court instant");
 
-            AddLabel("En ce moment", "Segoe UI Semibold", 9.5f, 14, 326, 344, 20, Color.White);
+            AddLabel("En ce moment", "Segoe UI Semibold", 9.5f, 14, 416, 344, 20, Color.White);
             for (int i = 0; i < _names.Length; i++)
             {
-                _names[i] = AddLabel("", "Segoe UI", 9, 14, 348 + 21 * i, 90, 20, SwitchForm.Muted);
-                _values[i] = AddLabel("", "Segoe UI", 9, 106, 348 + 21 * i, 262, 20, Color.White);
+                _names[i] = AddLabel("", "Segoe UI", 9, 14, 438 + 21 * i, 90, 20, SwitchForm.Muted);
+                _values[i] = AddLabel("", "Segoe UI", 9, 106, 438 + 21 * i, 262, 20, Color.White);
             }
-            _note = AddLabel("", "Segoe UI", 8.5f, 14, 455, 350, 40, Warning);
+            _note = AddLabel("", "Segoe UI", 8.5f, 14, 545, 350, 40, Warning);
 
             _settle.Tick += (s, e) =>
             {
@@ -167,15 +170,20 @@ namespace LenovoPowerSwitch
             {
                 var power = Plan().Where(p => Array.IndexOf(PowerPlan.Adjustable, p.Key) >= 0).ToDictionary(p => p.Key, p => p.Value);
                 int value = power[changed.Limit] = changed.Range.Snap(changed.Slider.Value);
-                // The slider that moves wins: the sustained power cannot be above the boost.
-                if (changed.Limit == PowerLimit.CpuBoost && power.TryGetValue(PowerLimit.CpuSustained, out int sustained) && sustained > value)
-                    power[PowerLimit.CpuSustained] = _power.First(r => r.Limit == PowerLimit.CpuSustained).Range.Snap(value);
+                // The slider that moves wins: the sustained power cannot be above the boost, nor the boost above the peak.
+                if (changed.Limit == PowerLimit.CpuPeak) AtMost(power, PowerLimit.CpuBoost, value);
+                if (changed.Limit == PowerLimit.CpuPeak || changed.Limit == PowerLimit.CpuBoost) AtMost(power, PowerLimit.CpuSustained, value);
                 target.Power = power;
             }
             _targets[_mode] = target;
             ShowTexts();
             _settle.Stop();
             _settle.Start();
+        }
+
+        private void AtMost(Dictionary<PowerLimit, int> power, PowerLimit limit, int most)
+        {
+            if (power.TryGetValue(limit, out int value) && value > most) power[limit] = _power.First(row => row.Limit == limit).Range.Snap(most);
         }
 
         private void Copy(PowerMode mode)
@@ -234,6 +242,13 @@ namespace LenovoPowerSwitch
             _fan.Value.Text = _ladder == null ? "niveau " + _fan.Slider.Value : SwitchForm.Rpm(_ladder[_fan.Slider.Value - 1]);
             _celsius.Value.Text = _celsius.Slider.Value + " °C";
             var plan = Plan();
+            for (int i = 0; i < _copies.Count; i++)
+            {
+                // Coloured when the values are exactly the ones of that mode, however they were set.
+                var factory = PowerPlan.For(new Target { Mode = PowerModes.All[i] }, _ranges);
+                bool same = plan.Count > 0 && plan.All(p => factory[p.Key] == p.Value);
+                _copies[i].BackColor = same ? PowerModes.All[i].Color() : Color.FromArgb(75, 83, 105);
+            }
             foreach (var row in _power)
             {
                 string text = plan.TryGetValue(row.Limit, out int value) ? value + (row.Limit == PowerLimit.GpuTemperature ? " °C" : " W") : "—";

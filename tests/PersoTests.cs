@@ -64,6 +64,19 @@ namespace LenovoPowerSwitch.Tests
             Assert.DoesNotContain(_pc.Written, w => w.Key == PowerLimit.WholeChip);
         }
 
+        /// <summary>Reported by a user: ECO copied, then set to the values of balanced, was slower than balanced.</summary>
+        [Fact]
+        public void Same_values_give_the_same_limits_whatever_the_mode_copied()
+        {
+            foreach (var wanted in PowerModes.All)
+            {
+                var factory = PowerPlan.For(new Target { Mode = wanted }, SimulatedLegion.Ranges);
+                var visible = PowerPlan.Adjustable.ToDictionary(limit => limit, limit => factory[limit]);
+                foreach (var copied in PowerModes.All)
+                    Assert.Equal(factory, PowerPlan.For(new Target { Mode = PowerMode.Custom, Copied = copied, Power = visible }, SimulatedLegion.Ranges));
+            }
+        }
+
         [Fact]
         public void Goes_to_the_nearest_step()
         {

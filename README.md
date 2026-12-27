@@ -28,11 +28,12 @@ L'icône est grise si le mode est illisible, ou personnalisé par un autre logic
 
 Un quatrième mode, avec tes propres puissances. « Copier » reprend celles d'ECO, d'Équilibré ou de Performance, puis chaque curseur se règle dans la plage que le PC autorise :
 
-- **Carte graphique** : puissance, température maximale, Dynamic Boost.
-- **Processeur** : puissance en jeu (quand la carte graphique travaille), seul, et en pointe.
-- Les autres valeurs suivent le mode copié.
+- **Carte graphique** : puissance, température maximale, Dynamic Boost, marge sur secteur, puissance cédée au processeur.
+- **Processeur** : puissance en jeu (quand la carte graphique travaille), seul, en pointe et en pic.
 
 Le programme tient aussi la vitesse du ventilateur en jeu. S'il accélère trop, la carte graphique perd jusqu'à la moitié de sa marge, par pas de 5 W. Ensuite le processeur ralentit, et la carte graphique ne descend au minimum qu'en dernier. La puissance remonte quand le ventilateur le permet, sans dépasser ton réglage.
+
+Le bouton « Copier » d'un mode prend sa couleur quand toutes les puissances sont celles de ce mode. Perso peut quand même être plus lent que le mode d'origine : il tient aussi le ventilateur et la température du processeur.
 
 « OK » à côté d'une valeur : le PC l'a gardée. « ≠ » : il en garde une autre. Lenovo Vantage peut les changer : ferme-le dans ce cas.
 
