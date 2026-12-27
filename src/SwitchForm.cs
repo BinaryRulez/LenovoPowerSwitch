@@ -92,18 +92,15 @@ namespace LenovoPowerSwitch
         private readonly Label _cpu, _gpu, _fan, _message;
         private readonly List<Control> _readings = new List<Control>();
         private readonly TargetPanel _panel;
-        private readonly AutoPanel _auto;
+        private readonly EcoTestPanel _ecoTest;
         private readonly float _scale;
         private bool _wide;
 
         public event Action<PowerMode> ModeRequested;
         public event Action<Target> TargetRequested;
 
-        public event Action<int> AutoRequested;
-        public event Action<bool> LearnRequested;
-
-        /// <summary>The fan speed shown for the "Auto" mode, active or not.</summary>
-        public int AutoFan => _auto.FanLevel;
+        /// <summary>The buttons of "ECO Test": the part to start, or None to stop.</summary>
+        public event Action<EcoTestPart> EcoTestRun;
 
         /// <summary>The values shown in the panel for the current mode, active or not.</summary>
         public Target Target => _panel.Target;
@@ -147,10 +144,9 @@ namespace LenovoPowerSwitch
             _panel.Requested += target => TargetRequested?.Invoke(target);
             _panel.StopRequested += () => ModeRequested?.Invoke(_panel.Target.PowerSource);
             Controls.Add(_panel);
-            _auto = new AutoPanel(scale) { Bounds = _panel.Bounds, Visible = false };
-            _auto.Requested += fan => AutoRequested?.Invoke(fan);
-            _auto.LearnRequested += start => LearnRequested?.Invoke(start);
-            Controls.Add(_auto);
+            _ecoTest = new EcoTestPanel(scale) { Bounds = _panel.Bounds, Visible = false };
+            _ecoTest.RunRequested += part => EcoTestRun?.Invoke(part);
+            Controls.Add(_ecoTest);
         }
 
         private const int PanelWidth = 372, PanelHeight = 590;
@@ -211,10 +207,10 @@ namespace LenovoPowerSwitch
                 foreach (var reading in _readings) reading.Top += Px(480) - Px(12) - 3 * Px(74);
             }
             if (!_wide) return;
-            _auto.Visible = status.Auto != null;
-            _panel.Visible = status.Auto == null;
-            if (status.Auto == null) _panel.ShowStatus(status);
-            _auto.ShowStatus(status);
+            _ecoTest.Visible = status.EcoTest != null;
+            _panel.Visible = status.EcoTest == null;
+            if (status.EcoTest == null) _panel.ShowStatus(status);
+            _ecoTest.ShowStatus(status);
         }
 
         /// <summary>Shows the window above the notification area.</summary>

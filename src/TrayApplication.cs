@@ -31,8 +31,7 @@ namespace LenovoPowerSwitch
             _bold = new Font(_menu.Font, FontStyle.Bold);
 
             _window.TargetRequested += target => _monitor.Request(target);
-            _window.AutoRequested += fan => _monitor.RequestAuto(fan);
-            _window.LearnRequested += start => _monitor.Learn(start);
+            _window.EcoTestRun += part => _monitor.RunEcoTest(part);
             foreach (var mode in PowerModes.Choices)
             {
                 var item = new ToolStripMenuItem(mode.Name(), LetterIcon.CreateBitmap(mode.Color(), _menu.ImageScalingSize.Width), (s, e) => Select(mode));
@@ -69,7 +68,7 @@ namespace LenovoPowerSwitch
             _monitor = new Monitor();
             _monitor.Updated += ShowStatus;
             _monitor.Failed += (title, reason) => _updates.Notify(title, reason, ToolTipIcon.Warning);
-            _monitor.Learnt += found => _updates.Notify("Mode Auto", found, ToolTipIcon.Info);
+            _monitor.Tested += answer => _updates.Notify("ECO Test terminé", answer, ToolTipIcon.Info);
             _window.SetTargets(_monitor.Targets);
             _monitor.Start();
         }
@@ -83,7 +82,7 @@ namespace LenovoPowerSwitch
         private void Select(PowerMode mode)
         {
             if (mode == PowerMode.Custom) _monitor.Request(_window.TargetOf(mode)); // never without its settings
-            else if (mode == PowerMode.Auto) _monitor.RequestAuto(_window.AutoFan);
+            else if (mode == PowerMode.EcoTest) _monitor.RequestEcoTest();
             else _monitor.Request(mode);
         }
 
@@ -108,8 +107,8 @@ namespace LenovoPowerSwitch
             foreach (var pair in _modeItems)
                 // Same rule as Lenovo Vantage: performance only on mains power.
                 ShowItem(pair.Value, pair.Key.Name(), pair.Key == status.ShownMode, status.Error == null && (pair.Key != PowerMode.Performance && !pair.Key.IsOwn() || status.PluggedIn));
-            _modeItems[PowerMode.Custom].Visible = _modeItems[PowerMode.Auto].Visible = status.FanLadder != null;
-            _custom.Visible = status.FanLadder != null && _window.Target.Mode != PowerMode.Custom && status.Auto == null;
+            _modeItems[PowerMode.Custom].Visible = _modeItems[PowerMode.EcoTest].Visible = status.FanLadder != null;
+            _custom.Visible = status.FanLadder != null && _window.Target.Mode != PowerMode.Custom && status.EcoTest == null;
             if (status.FanLadder != null)
                 ShowItem(_custom, _window.Target.Mode.CustomName() + " : " + SwitchForm.Describe(_window.Target, status.FanLadder), custom, status.PluggedIn || target != null);
         }

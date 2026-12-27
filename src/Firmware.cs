@@ -20,10 +20,38 @@ namespace LenovoPowerSwitch
         void WriteFanTable(byte[] levels);
         /// <summary>The limits that the custom mode has on this PC; may be empty.</summary>
         IReadOnlyList<PowerRange> ReadPowerRanges();
-        /// <summary>Followed in custom mode. In ECO, it depends on the PC: the "Auto" mode measures it.</summary>
+        /// <summary>Followed in custom mode. In the others, "ECO Test" finds out.</summary>
         void WritePower(PowerLimit limit, int value);
         /// <summary>The value kept by the firmware; null when it does not say.</summary>
         int? ReadPower(PowerLimit limit);
+
+        // For "ECO Test" only.
+
+        /// <summary>The same as WritePower, with a mode in the identifier as in the tables of the firmware; Unknown = none.</summary>
+        /// <returns>The error, null for none.</returns>
+        string TryPower(PowerLimit limit, int value, PowerMode inIdentifier);
+        int? ReadPower(PowerLimit limit, PowerMode inIdentifier);
+        IReadOnlyList<FanCurve> ReadFanCurves();
+        /// <summary>The ten levels in the PC now, as text.</summary>
+        string ReadFanTable();
+        /// <summary>Model and BIOS.</summary>
+        string Describe();
+    }
+
+    /// <summary>The curve published by the PC for one mode and one sensor: speed of the fans from each temperature.</summary>
+    internal sealed class FanCurve
+    {
+        public PowerMode Mode;
+        /// <summary>4 = processor, 5 = graphics card, 1 = sensor near the processor.</summary>
+        public int Sensor;
+        public int[] Celsius, Rpm;
+
+        public int At(int celsius)
+        {
+            int rpm = Rpm[0];
+            for (int i = 0; i < Rpm.Length; i++) if (celsius >= Celsius[i]) rpm = Rpm[i];
+            return rpm;
+        }
     }
 
     /// <summary>
@@ -93,7 +121,7 @@ namespace LenovoPowerSwitch
         public void ChangeMode(PowerMode mode)
         {
             // "Extreme" cuts the power of a Legion Pro 5 16ARX8 at once.
-            if (mode == PowerMode.Extreme || mode == PowerMode.Unknown || mode == PowerMode.Auto) throw new ArgumentOutOfRangeException(nameof(mode));
+            if (mode == PowerMode.Extreme || mode == PowerMode.Unknown || mode == PowerMode.EcoTest) throw new ArgumentOutOfRangeException(nameof(mode));
             using (var input = _gameZone.GetMethodParameters("SetSmartFanMode"))
             {
                 input["Data"] = (uint)mode;
@@ -173,6 +201,62 @@ namespace LenovoPowerSwitch
             WriteFeature((uint)limit, (uint)value);
         }
 
+        private static uint Identifier(PowerLimit limit, PowerMode mode) => (uint)limit | (uint)mode << 8;
+
+        public string TryPower(PowerLimit limit, int value, PowerMode inIdentifier)
+        {
+            var range = ReadPowerRanges().FirstOrDefault(r => r.Limit == limit);
+            if (range == null || range.Snap(value) != value) return "hors plage";
+            return WriteFeature(Identifier(limit, inIdentifier), (uint)value);
+        }
+
+        public int? ReadPower(PowerLimit limit, PowerMode inIdentifier)
+        {
+            long? value = ReadFeature(Identifier(limit, inIdentifier));
+            return value >= 0 && value < 1000 ? (int)value : (int?)null;
+        }
+
+        public IReadOnlyList<FanCurve> ReadFanCurves()
+        {
+            var curves = new List<FanCurve>();
+            foreach (var row in Rows("LENOVO_FAN_TABLE_DATA"))
+                using (row)
+                {
+                    var curve = new FanCurve
+                    {
+                        Mode = (PowerMode)Convert.ToInt32(row["Mode"]), Sensor = Convert.ToInt32(row["Sensor_ID"]),
+                        Rpm = (row["FanTable_Data"] as ushort[])?.Select(v => (int)v).ToArray(), Celsius = (row["SensorTable_Data"] as ushort[])?.Select(v => (int)v).ToArray(),
+                    };
+                    if (curve.Rpm?.Length > 0 && curve.Rpm.Length == curve.Celsius?.Length) curves.Add(curve);
+                }
+            return curves;
+        }
+
+        public string ReadFanTable()
+        {
+            try
+            {
+                using (var fan = Find("LENOVO_FAN_METHOD", out string error))
+                {
+                    if (fan == null) return "illisible " + error;
+                    using (var input = fan.GetMethodParameters("Fan_Get_Table"))
+                    {
+                        if (input != null) foreach (var property in input.Properties) if (!property.IsArray) input[property.Name] = 1;
+                        using (var answer = fan.InvokeMethod("Fan_Get_Table", input, null))
+                            return string.Join(" ; ", answer.Properties.Cast<PropertyData>().Where(p => p.Name != "ReturnValue")
+                                .Select(p => p.Name + " = " + (p.Value is Array values ? string.Join(",", values.Cast<object>()) : Convert.ToString(p.Value))));
+                    }
+                }
+            }
+            catch (Exception ex) when (IsWmiError(ex) || ex is InvalidOperationException || ex is InvalidCastException || ex is NullReferenceException) { return "illisible : " + ex.Message; }
+        }
+
+        public string Describe()
+        {
+            using (var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS"))
+                return key?.GetValue("SystemProductName") + ", BIOS " + key?.GetValue("BIOSVersion");
+        }
+
         public int? ReadPower(PowerLimit limit)
         {
             long? value = ReadFeature((uint)limit);
@@ -198,9 +282,9 @@ namespace LenovoPowerSwitch
 
         public int? ReadGpuFan() => Plausible(ReadFeature(GpuFan), 10000);
 
-        private void WriteFeature(uint id, uint value)
+        private string WriteFeature(uint id, uint value)
         {
-            if (_other == null) return;
+            if (_other == null) return "interface absente";
             try
             {
                 using (var input = _other.GetMethodParameters("SetFeatureValue"))
@@ -209,8 +293,9 @@ namespace LenovoPowerSwitch
                     input["value"] = value;
                     using (_other.InvokeMethod("SetFeatureValue", input, null)) { }
                 }
+                return null;
             }
-            catch (Exception ex) when (IsWmiError(ex)) { } // not on this model: the custom mode keeps its own limit
+            catch (Exception ex) when (IsWmiError(ex)) { return ex.Message; } // not on this model: the custom mode keeps its own limit
         }
 
         private long? ReadFeature(uint id)
