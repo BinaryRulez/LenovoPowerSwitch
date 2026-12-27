@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace LenovoPowerSwitch
@@ -11,6 +12,7 @@ namespace LenovoPowerSwitch
     {
         private readonly float _scale;
         private bool _active, _hover;
+        private string _detail;
 
         public PowerMode Mode { get; }
 
@@ -30,6 +32,18 @@ namespace LenovoPowerSwitch
                 if (_active == value) return;
                 _active = value;
                 AccessibleDescription = value ? "Mode actif" : "";
+                Invalidate();
+            }
+        }
+
+        /// <summary>Replaces the description of the mode; null for the usual one.</summary>
+        public string Detail
+        {
+            get => _detail;
+            set
+            {
+                if (_detail == value) return;
+                _detail = value;
                 Invalidate();
             }
         }
@@ -58,7 +72,7 @@ namespace LenovoPowerSwitch
 
             int left = iconArea.Right + margin, width = Width - left - margin;
             Color title = Enabled ? Color.White : SwitchForm.Muted, detail = _active ? Color.White : SwitchForm.Muted;
-            string description = Enabled || Mode != PowerMode.Performance ? Mode.Description() : "Disponible sur secteur uniquement";
+            string description = Detail ?? (Enabled || Mode != PowerMode.Performance ? Mode.Description() : "Disponible sur secteur uniquement");
             using (var bold = new Font("Segoe UI Semibold", 12.5f * _scale * 96 / 72, GraphicsUnit.Pixel))
             using (var normal = new Font("Segoe UI", 9 * _scale * 96 / 72, GraphicsUnit.Pixel))
             {
@@ -75,10 +89,16 @@ namespace LenovoPowerSwitch
             CardHover = Color.FromArgb(52, 58, 75), Muted = Color.FromArgb(170, 176, 190);
 
         private readonly List<ModeButton> _buttons = new List<ModeButton>();
-        private readonly Label _cpu, _gpu, _message;
+        private readonly Label _cpu, _gpu, _fan, _message;
+        private readonly TargetPanel _panel;
         private readonly float _scale;
+        private bool _wide;
 
         public event Action<PowerMode> ModeRequested;
+        public event Action<Target> TargetRequested;
+
+        /// <summary>The values shown in the panel, active or not.</summary>
+        public Target Target { get => _panel.Target; set => _panel.Target = value; }
 
         public SwitchForm(float scale)
         {
@@ -103,11 +123,24 @@ namespace LenovoPowerSwitch
                 y += Px(74);
             }
 
-            AddLabel("Processeur", 9, new Rectangle(Px(12), y + Px(4), Px(164), Px(20)), Muted);
-            AddLabel("Carte graphique", 9, new Rectangle(Px(184), y + Px(4), Px(164), Px(20)), Muted);
-            _cpu = AddLabel("…", 20, new Rectangle(Px(12), y + Px(24), Px(164), Px(42)), Color.White);
-            _gpu = AddLabel("…", 20, new Rectangle(Px(184), y + Px(24), Px(164), Px(42)), Color.White);
+            _cpu = AddReading("Processeur", 0, y);
+            _gpu = AddReading("Carte graphique", 1, y);
+            _fan = AddReading("Ventilateur", 2, y);
             _message = AddLabel("", 8.5f, new Rectangle(Px(12), y + Px(68), Px(336), Px(34)), Color.FromArgb(255, 190, 110));
+
+            _panel = new TargetPanel(scale) { Bounds = new Rectangle(Px(360), Px(12), Px(PanelWidth), Px(326)), Visible = false };
+            _panel.Requested += target => TargetRequested?.Invoke(target);
+            _panel.StopRequested += () => ModeRequested?.Invoke(PowerMode.Performance);
+            Controls.Add(_panel);
+        }
+
+        private const int PanelWidth = 372;
+
+        private Label AddReading(string title, int column, int y)
+        {
+            int left = Px(12 + 112 * column);
+            AddLabel(title, 9, new Rectangle(left, y + Px(4), Px(112), Px(20)), Muted);
+            return AddLabel("…", 16, new Rectangle(left, y + Px(24), Px(112), Px(42)), Color.White);
         }
 
         private int Px(float value) => (int)Math.Round(value * _scale);
@@ -125,17 +158,38 @@ namespace LenovoPowerSwitch
 
         public static string Degrees(int? value) => value.HasValue ? value + " °C" : "—";
 
-        public void ShowStatus(Status status, bool pluggedIn)
+        public static string Rpm(int value) => value.ToString("N0", French) + " tr/min";
+
+        public static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+
+        public static string Ghz(double mhz) => (mhz / 1000).ToString("0.0", French) + " GHz";
+
+        public static string Describe(Target target, int[] ladder) => Rpm(ladder[target.FanLevel - 1]) + ", " + target.Celsius + " °C max";
+
+        public void ShowStatus(Status status)
         {
+            bool custom = status.Target != null && !status.Target.Paused;
             foreach (var button in _buttons)
             {
-                button.Active = button.Mode == status.Mode;
-                button.Enabled = status.Error == null && (button.Mode != PowerMode.Performance || pluggedIn);
+                bool performance = button.Mode == PowerMode.Performance;
+                button.Active = button.Mode == status.Mode || performance && custom;
+                button.Enabled = status.Error == null && (!performance || status.PluggedIn);
+                if (performance) button.Detail = custom ? "Sur mesure : " + Describe(status.Target.Target, status.FanLadder) : null;
             }
             _cpu.Text = Degrees(status.Cpu);
             _gpu.Text = Degrees(status.Gpu);
+            _fan.Text = status.Fan.HasValue ? status.Fan.Value.ToString("N0", French) : "—";
             _message.Text = status.Error
-                ?? (Array.IndexOf(PowerModes.All, status.Mode) < 0 ? "Mode actuel : " + status.Mode.Name() : "");
+                ?? (!custom && Array.IndexOf(PowerModes.All, status.Mode) < 0 ? "Mode actuel : " + status.Mode.Name() : "");
+            if (status.FanLadder != null && !_wide)
+            {
+                _wide = true;
+                int right = Right;
+                ClientSize = new Size(Px(360 + PanelWidth + 12), ClientSize.Height);
+                if (Visible) Left = Math.Max(0, right - Width);
+                _panel.Visible = true;
+            }
+            if (_wide) _panel.ShowStatus(status);
         }
 
         /// <summary>Shows the window above the notification area.</summary>

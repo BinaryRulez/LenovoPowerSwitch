@@ -20,8 +20,11 @@ namespace LenovoPowerSwitch
         private const string Name = "LenovoPowerSwitch";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + Name;
 
-        private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name);
+        public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name);
         private static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Name + ".lnk");
+
+        /// <summary>The processor limit from before the program changed it.</summary>
+        public static readonly string CapBackup = Path.Combine(Folder, "processor-limit.txt");
 
         public static readonly string InstalledExe = Path.Combine(Folder, Name + ".exe");
         public static readonly string CurrentExe = Assembly.GetExecutingAssembly().Location;
@@ -52,6 +55,7 @@ namespace LenovoPowerSwitch
         public static void Uninstall()
         {
             StopRunningInstance();
+            new CpuCap(CapBackup).Restore(); // in case it could not do it itself
             RunSchtasks("/delete /f /tn " + Name);
             Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, false);
             File.Delete(Shortcut);
@@ -73,7 +77,7 @@ namespace LenovoPowerSwitch
                     if (process.Id == self) continue;
                     try
                     {
-                        if (process.WaitForExit(4000)) continue;
+                        if (process.WaitForExit(6000)) continue;
                         process.Kill();
                         process.WaitForExit(3000);
                     }

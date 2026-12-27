@@ -15,6 +15,23 @@ L'icône est grise si le mode est personnalisé ou illisible.
 - L'icône suit aussi les changements faits avec Fn+Q ou Lenovo Vantage, en 2 secondes environ.
 - Comme dans Lenovo Vantage, le mode Performance n'est proposé que sur secteur.
 
+## Performance sur mesure
+
+À droite de la fenêtre, ou dans le menu du clic droit : une vitesse de ventilateur et une température maximale du processeur, tenues toutes les deux. Le programme baisse ou relève la fréquence maximale du processeur, par pas de 0,1 GHz, pour garder la meilleure vitesse possible. La fenêtre indique la limite en place et ce qui l'impose.
+
+- **Ventilateur** : il tourne au moins à la vitesse choisie. S'il accélère, le processeur est ralenti jusqu'à ce qu'il revienne. Si c'est la carte graphique qui chauffe, cela peut ne pas suffire : la fenêtre le dit.
+- **Puissance** : celle du mode Performance.
+- **Arrêter** : bouton « Désactiver », ou n'importe lequel des trois modes, ou Fn+Q. Sur batterie, le réglage est en pause.
+
+Sécurités :
+
+- Le programme ne peut pas ralentir le ventilateur sous la courbe d'usine : la table envoyée est toujours au moins égale à celle d'usine. Si le programme plante, le PC accélère donc son ventilateur tout seul quand il chauffe.
+- Sans température ou sans vitesse de ventilateur pendant 5 secondes, ou si le ventilateur ne suit pas, il s'arrête et remet le mode Performance.
+- L'ancienne limite du processeur est sauvegardée avant tout changement, puis remise à l'arrêt, à la désinstallation, ou au démarrage suivant après un plantage.
+- Si le PC s'éteint dans la minute qui suit l'activation, le réglage n'est pas repris au démarrage.
+
+Seulement sur les Legion Pro 5 16ARX8 (82WM) et Legion Pro 7 16ARX8H (82WS) : une table de ventilation mal comprise par le PC peut l'éteindre, et seul le format de ces modèles est [documenté par LenovoLegionLinux](https://github.com/johnfanv2/LenovoLegionLinux/blob/main/docs/FEATURES_AND_TESTING.md).
+
 ## Installer ou mettre à jour
 
 Dans PowerShell :
@@ -25,6 +42,8 @@ irm https://github.com/BinaryRulez/LenovoPowerSwitch/releases/latest/download/in
 
 Ou télécharger `LenovoPowerSwitch.exe` depuis la [dernière version](https://github.com/BinaryRulez/LenovoPowerSwitch/releases/latest) et le lancer. Windows demande les droits administrateur une seule fois. L'utilitaire démarre ensuite avec Windows.
 
+Ensuite : clic droit sur l'icône, « Rechercher une mise à jour ». Un clic sur la notification l'installe, ou plus tard « Installer la mise à jour x.y.z » dans le même menu.
+
 Pour le retirer : Paramètres > Applications > Applications installées.
 
 ## Compatibilité
@@ -33,12 +52,13 @@ Windows 10 ou 11, sur les PC de jeu Lenovo qui ont l'interface WMI `LENOVO_GAMEZ
 
 ## Fonctionnement
 
-Le mode est lu et changé par `GetSmartFanMode` et `SetSmartFanMode`, l'interface [décrite dans la documentation du noyau Linux](https://docs.kernel.org/wmi/devices/lenovo-wmi-gamezone.html). Windows la réserve aux administrateurs : l'exe est donc installé dans `Program Files` et lancé par une tâche planifiée. Il n'accède pas à Internet.
+Le mode est lu et changé par `GetSmartFanMode` et `SetSmartFanMode`, l'interface [décrite dans la documentation du noyau Linux](https://docs.kernel.org/wmi/devices/lenovo-wmi-gamezone.html). Windows la réserve aux administrateurs : l'exe est donc installé dans `Program Files` et lancé par une tâche planifiée. Il n'accède à Internet que pour « Rechercher une mise à jour » et l'installer, depuis GitHub.
 
 ## Compiler
 
 ```
 dotnet build src -c Release
+dotnet test tests
 ```
 
 Une nouvelle version est publiée automatiquement quand `<Version>` change dans `src/LenovoPowerSwitch.csproj` sur `main`.

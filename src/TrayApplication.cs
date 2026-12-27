@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
+using BinaryRulez;
 
 namespace LenovoPowerSwitch
 {
@@ -11,8 +13,10 @@ namespace LenovoPowerSwitch
         private readonly Dictionary<PowerMode, ToolStripMenuItem> _modeItems = new Dictionary<PowerMode, ToolStripMenuItem>();
         private readonly ContextMenuStrip _menu = new ContextMenuStrip();
         private readonly ToolStripMenuItem _temperatures = new ToolStripMenuItem("…") { Enabled = false };
+        private readonly ToolStripMenuItem _custom;
         private readonly Font _bold;
         private readonly NotifyIcon _tray;
+        private readonly UpdateMenu _updates;
         private readonly SwitchForm _window;
         private readonly MessageWindow _messages = new MessageWindow();
         private readonly Monitor _monitor;
@@ -25,18 +29,29 @@ namespace LenovoPowerSwitch
             _window.ModeRequested += Select;
             _bold = new Font(_menu.Font, FontStyle.Bold);
 
+            _window.TargetRequested += target => _monitor.Request(target);
             foreach (var mode in PowerModes.All)
             {
                 var item = new ToolStripMenuItem(mode.Name(), LetterIcon.CreateBitmap(mode.Color(), _menu.ImageScalingSize.Width), (s, e) => Select(mode));
                 _modeItems[mode] = item;
                 _menu.Items.Add(item);
             }
+            _custom = new ToolStripMenuItem(PowerModes.CustomName, LetterIcon.CreateBitmap(PowerMode.Performance.Color(), _menu.ImageScalingSize.Width),
+                (s, e) => _monitor.Request(_window.Target)) { Visible = false };
+            _menu.Items.Add(_custom);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_temperatures);
             _menu.Items.Add("Ouvrir la fenêtre", null, (s, e) => _window.BringUp());
-            _menu.Items.Add("Quitter", null, (s, e) => Exit());
 
+            Updater.CleanUp();
             _tray = new NotifyIcon { ContextMenuStrip = _menu, Text = "LenovoPowerSwitch" };
+            _updates = new UpdateMenu(_tray, "LenovoPowerSwitch", Updater.Current, FindUpdate, () => true);
+            _menu.Items.Add(new ToolStripSeparator());
+            _updates.AddTo(_menu.Items);
+            _menu.Items.Add("LenovoPowerSwitch " + Updater.Current + " sur GitHub", null, (s, e) =>
+                // Through Explorer, so that the browser does not start with administrator rights.
+                Process.Start("explorer.exe", Updater.Site)?.Dispose());
+            _menu.Items.Add("Quitter", null, (s, e) => Exit());
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) _window.BringUp(); };
             ShowIcon(PowerMode.Unknown);
             _tray.Visible = true;
@@ -46,9 +61,15 @@ namespace LenovoPowerSwitch
 
             _monitor = new Monitor();
             _monitor.Updated += ShowStatus;
-            _monitor.ChangeFailed += (mode, reason) =>
-                _tray.ShowBalloonTip(5000, "Mode " + mode.Name() + " non appliqué", reason, ToolTipIcon.Warning);
+            _monitor.Failed += (title, reason) => _updates.Notify(title, reason, ToolTipIcon.Warning);
+            _window.Target = _monitor.Target;
             _monitor.Start();
+        }
+
+        private static AppUpdate FindUpdate()
+        {
+            var version = Updater.Check();
+            return version == null ? null : new AppUpdate(version, () => Updater.Install(version)); // it closes this copy, then starts itself
         }
 
         private void Select(PowerMode mode) => _monitor.Request(mode);
@@ -62,20 +83,27 @@ namespace LenovoPowerSwitch
 
         private void ShowStatus(Status status)
         {
-            // Same rule as Lenovo Vantage: performance only on mains power.
-            bool pluggedIn = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
-            ShowIcon(status.Mode);
+            var target = status.Target;
+            var shown = target != null && !target.Paused ? PowerMode.Performance : status.Mode;
+            ShowIcon(shown);
             string temperatures = "CPU " + SwitchForm.Degrees(status.Cpu) + " · GPU " + SwitchForm.Degrees(status.Gpu);
-            _tray.Text = "LenovoPowerSwitch : " + status.Mode.Name() + "\n" + temperatures; // 63 characters at most
+            string name = target != null && !target.Paused ? PowerModes.CustomName : status.Mode.Name();
+            _tray.Text = name + "\n" + temperatures + (status.Fan.HasValue ? "\n" + SwitchForm.Rpm(status.Fan.Value) : ""); // 63 characters at most
             _temperatures.Text = temperatures;
             foreach (var pair in _modeItems)
-            {
-                bool available = pair.Key != PowerMode.Performance || pluggedIn;
-                pair.Value.Text = pair.Key.Name() + (pair.Key == status.Mode ? " (actif)" : available ? "" : " (sur secteur uniquement)");
-                pair.Value.Font = pair.Key == status.Mode ? _bold : _menu.Font;
-                pair.Value.Enabled = status.Error == null && available;
-            }
-            _window.ShowStatus(status, pluggedIn);
+                // Same rule as Lenovo Vantage: performance only on mains power.
+                ShowItem(pair.Value, pair.Key.Name(), pair.Key == status.Mode, status.Error == null && (pair.Key != PowerMode.Performance || status.PluggedIn));
+            _custom.Visible = status.FanLadder != null;
+            if (status.FanLadder != null)
+                ShowItem(_custom, PowerModes.CustomName + " : " + SwitchForm.Describe(_window.Target, status.FanLadder), target != null && !target.Paused, status.PluggedIn);
+            _window.ShowStatus(status);
+        }
+
+        private void ShowItem(ToolStripMenuItem item, string text, bool active, bool available)
+        {
+            item.Text = text + (active ? " (actif)" : available ? "" : " (sur secteur uniquement)");
+            item.Font = active ? _bold : _menu.Font;
+            item.Enabled = available;
         }
 
         private void Exit()
@@ -92,6 +120,7 @@ namespace LenovoPowerSwitch
                 _monitor.Dispose();
                 _messages.Dispose();
                 _tray.Dispose();
+                _updates.Dispose();
                 _menu.Dispose();
                 _window.Dispose();
                 _bold.Dispose();
