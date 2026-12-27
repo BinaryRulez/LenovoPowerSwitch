@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
+using BinaryRulez;
 
 namespace LenovoPowerSwitch
 {
@@ -13,6 +15,7 @@ namespace LenovoPowerSwitch
         private readonly ToolStripMenuItem _temperatures = new ToolStripMenuItem("…") { Enabled = false };
         private readonly Font _bold;
         private readonly NotifyIcon _tray;
+        private readonly UpdateMenu _updates;
         private readonly SwitchForm _window;
         private readonly MessageWindow _messages = new MessageWindow();
         private readonly Monitor _monitor;
@@ -34,9 +37,16 @@ namespace LenovoPowerSwitch
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_temperatures);
             _menu.Items.Add("Ouvrir la fenêtre", null, (s, e) => _window.BringUp());
-            _menu.Items.Add("Quitter", null, (s, e) => Exit());
 
+            Updater.CleanUp();
             _tray = new NotifyIcon { ContextMenuStrip = _menu, Text = "LenovoPowerSwitch" };
+            _updates = new UpdateMenu(_tray, "LenovoPowerSwitch", Updater.Current, FindUpdate, () => true);
+            _menu.Items.Add(new ToolStripSeparator());
+            _updates.AddTo(_menu.Items);
+            _menu.Items.Add("LenovoPowerSwitch " + Updater.Current + " sur GitHub", null, (s, e) =>
+                // Through Explorer, so that the browser does not start with administrator rights.
+                Process.Start("explorer.exe", Updater.Site)?.Dispose());
+            _menu.Items.Add("Quitter", null, (s, e) => Exit());
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) _window.BringUp(); };
             ShowIcon(PowerMode.Unknown);
             _tray.Visible = true;
@@ -47,8 +57,14 @@ namespace LenovoPowerSwitch
             _monitor = new Monitor();
             _monitor.Updated += ShowStatus;
             _monitor.ChangeFailed += (mode, reason) =>
-                _tray.ShowBalloonTip(5000, "Mode " + mode.Name() + " non appliqué", reason, ToolTipIcon.Warning);
+                _updates.Notify("Mode " + mode.Name() + " non appliqué", reason, ToolTipIcon.Warning);
             _monitor.Start();
+        }
+
+        private static AppUpdate FindUpdate()
+        {
+            var version = Updater.Check();
+            return version == null ? null : new AppUpdate(version, () => Updater.Install(version)); // it closes this copy, then starts itself
         }
 
         private void Select(PowerMode mode) => _monitor.Request(mode);
@@ -92,6 +108,7 @@ namespace LenovoPowerSwitch
                 _monitor.Dispose();
                 _messages.Dispose();
                 _tray.Dispose();
+                _updates.Dispose();
                 _menu.Dispose();
                 _window.Dispose();
                 _bold.Dispose();

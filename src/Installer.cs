@@ -20,7 +20,7 @@ namespace LenovoPowerSwitch
         private const string Name = "LenovoPowerSwitch";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + Name;
 
-        private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name);
+        public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name);
         private static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Name + ".lnk");
 
         public static readonly string InstalledExe = Path.Combine(Folder, Name + ".exe");
