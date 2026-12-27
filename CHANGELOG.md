@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.0] - 2026-12-27
+
+- Nouveau mode « Auto », avec une icône L bleue. Tu choisis seulement la vitesse maximale du ventilateur. « Optimiser » essaie les réglages pendant que le jeu reste sur une scène fixe, et garde ceux qui donnent le plus de FPS.
+- Les FPS du jeu sont lus directement, sans rien ajouter au jeu.
+- La fréquence maximale de la carte graphique (pilote NVIDIA) fait partie des réglages essayés, avec la fréquence du processeur et les puissances.
+- La fenêtre montre l'avancement, la corrélation de chaque réglage avec les FPS, et les FPS mesurés selon la vitesse du ventilateur.
+- Chaque jeu a ses réglages, enregistrés et repris tout seuls.
+- Auto reste toujours dans le vrai mode ECO ou Équilibré, avec sa ventilation d'origine. « Sur mesure » et « Perso » utilisent le mode personnalisé du PC, dont la ventilation est plus forte : la fenêtre le dit maintenant.
+- Le texte « °C à ne pas dépasser » est remplacé par la vraie raison : un ventilateur plus rapide que demandé.
+
 ## [1.4.1] - 2026-12-27
 
 - Perso : les trois puissances qui suivaient le mode copié sans être affichées ont maintenant leur curseur : marge de la carte graphique sur secteur, puissance cédée au processeur, pic du processeur. Des valeurs identiques donnent donc le même réglage, quel que soit le mode copié.

@@ -216,7 +216,7 @@ namespace LenovoPowerSwitch
             _mode = mode;
             _title.Text = _switch.AccessibleName = mode.CustomName();
             bool own = mode == PowerMode.Custom;
-            _copy.Text = own ? "Copier" : "Puissances d'usine. Pour les changer : mode Perso.";
+            _copy.Text = own ? "Copier" : "Puissances d'usine. Plus bruyant que le mode normal.";
             _copy.Width = Px(own ? 50 : 344);
             foreach (var button in _copies) button.Visible = own;
             ShowTarget();
@@ -311,7 +311,7 @@ namespace LenovoPowerSwitch
             Show(0, "Processeur", (target.LimitMhz == 0 ? "aucune limite" : SwitchForm.Ghz(target.LimitMhz) + " maximum")
                 + (target.Mhz.HasValue ? " (mesuré : " + SwitchForm.Ghz(target.Mhz.Value) + ")" : ""));
             Show(1, "À cause de", target.Constraint == Constraint.None ? "rien, il est libre"
-                : target.Constraint == Constraint.Fan ? "le ventilateur (" + target.Ceiling + " °C à ne pas dépasser)"
+                : target.Constraint == Constraint.Fan ? "le ventilateur, plus rapide que demandé"
                 : "la température (" + target.Target.Celsius + " °C)");
             Show(2, "Ventilateur", SwitchForm.Rpm(target.TargetRpm) + " minimum" + (status.Fan.HasValue ? " (mesuré : " + status.Fan.Value.ToString("N0", SwitchForm.French) + ")" : ""));
             bool pilot = target.GpuLimitWatts.HasValue;

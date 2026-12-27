@@ -20,6 +20,7 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet build src -c Release
       - run: dotnet test tests -c Release
+      - run: dotnet build testgame -c Release -o testgame/out
       - name: Package
         id: package
         shell: pwsh
@@ -32,6 +33,10 @@ jobs:
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content SHA256SUMS.txt
           Move-Item SHA256SUMS.txt dist
+      - name: Read the FPS of a real game window
+        shell: powershell
+        timeout-minutes: 3
+        run: ./test-fps.ps1 -Exe "$pwd\dist\LenovoPowerSwitch.exe" -Game "$pwd\testgame\out\TestGame.exe"
       - name: Install, use, uninstall
         shell: pwsh
         timeout-minutes: 5

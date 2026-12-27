@@ -8,7 +8,7 @@ namespace LenovoPowerSwitch.Tests
     /// A rough Legion: heat sink and processor warm up with the frequency, the fans follow the ten temperature steps of
     /// the firmware with the table received, and slow down with a delay. The values are plausible, not measured.
     /// </summary>
-    internal sealed class SimulatedLegion : IFirmware, ICpuCap, ICpuClock, IGpuMeter
+    internal sealed class SimulatedLegion : IFirmware, ICpuCap, ICpuClock, IGpuMeter, IGameWatch
     {
         public static readonly int[] Ladder = { 1700, 1900, 2100, 2300, 2700, 3000, 3500, 3800, 4600, 5400 };
         private static readonly int[] Steps = { 0, 50, 56, 62, 68, 74, 80, 86, 92, 97 };
@@ -22,9 +22,34 @@ namespace LenovoPowerSwitch.Tests
         public bool IgnoresCap, MuteTemperature, FanStuck, RefusesTable;
         public double Load = 100, GpuDemand;
         /// <summary>The graphics card: warmer than the heat sink, up to its limit. NoMeter: no NVIDIA driver answers.</summary>
-        public double GpuWatts => Math.Min(GpuDemand, Mode == PowerMode.Custom && !IgnoresPower ? Limits[PowerLimit.GpuPower] : 80);
+        public double GpuWatts => Game != null ? 15 + 95 * Math.Pow(GpuMhz / 2300, 2.5) : Math.Min(GpuDemand, Mode == PowerMode.Custom && !IgnoresPower ? Limits[PowerLimit.GpuPower] : 80);
         public double Gpu => Sink + 0.12 * GpuWatts;
         public bool NoMeter, IgnoresPower;
+
+        /// <summary>A game in front: its FPS are the ones of the slowest of the two chips, with a little noise.</summary>
+        public string Game;
+        public bool GameClosed, IgnoresCardLimit, RefusesCardLimit;
+        /// <summary>In ECO, the power limits written are really applied.</summary>
+        public bool EcoTakesPower;
+        /// <summary>1 = the quality in which balanced gives 60 FPS and ECO 52.</summary>
+        public double Quality = 1, FpsCap = 1000;
+        public int CardLimit;
+        private readonly Random _random = new Random(1);
+        private double GpuLimit => Mode == PowerMode.Eco ? EcoTakesPower ? EcoLimits[PowerLimit.GpuPower] : 55 : Mode == PowerMode.Balanced ? 80 : 120;
+        private double GpuMhz => Math.Min(CardLimit > 0 && !IgnoresCardLimit ? CardLimit : 2300, 2300 * Math.Pow((GpuLimit - 15) / 95, 0.4));
+        public double Fps => Math.Min(FpsCap, Math.Min(60 / Quality * Math.Pow(GpuMhz / 1976, 0.85), 110 * Mhz / 5100));
+        public readonly Dictionary<PowerLimit, int> EcoLimits = Ranges.ToDictionary(r => r.Limit, r => r.Factory[PowerMode.Eco]);
+
+        GameReading IGameWatch.Read() => Game == null ? default : new GameReading { Name = Game, Fps = Fps * (0.99 + 0.02 * _random.NextDouble()) };
+        public bool IsOpen(string name) => !GameClosed;
+        public int? ReadMhz() => NoMeter ? (int?)null : (int)GpuMhz;
+        public bool LimitMhz(int mhz)
+        {
+            if (mhz > 0 && (RefusesCardLimit || NoMeter)) return false;
+            CardLimit = mhz;
+            return true;
+        }
+
         public DateTime Now = new DateTime(2026, 12, 27);
         public double Sink = 45, Rpm = 1700;
         public double Mhz => Load < 10 ? 1500 : Math.Min(IgnoresCap || Cap == 0 ? 5100 : Cap, 5100);
@@ -41,7 +66,7 @@ namespace LenovoPowerSwitch.Tests
                 Sink += (Watts + GpuWatts - cooling * (Sink - 25)) / 90;
                 int up = Steps.Count(t => Cpu >= t) - 1, down = Steps.Count(t => Cpu >= t - 3) - 1;
                 int step = _step = Math.Max(up, Math.Min(_step, down)); // three degrees of hysteresis
-                double wanted = Ladder[(Mode == PowerMode.Custom ? Table[step] : step + 1) - 1];
+                double wanted = Ladder[(Mode == PowerMode.Custom ? Table[step] : Mode == PowerMode.Eco ? Math.Max(1, step - 1) : step + 1) - 1];
                 if (FanStuck) wanted = 900;
                 Rpm += Math.Max(-60, Math.Min(200, wanted - Rpm));
             }
@@ -49,7 +74,12 @@ namespace LenovoPowerSwitch.Tests
         }
 
         public PowerMode ReadMode() => Mode;
-        public void ChangeMode(PowerMode mode) { Mode = mode; Changes.Add(mode); }
+        public void ChangeMode(PowerMode mode) 
+        {
+            Mode = mode;
+            Changes.Add(mode);
+            foreach (var range in Ranges) EcoLimits[range.Limit] = range.Factory[PowerMode.Eco]; // the firmware starts from its own values
+        }
         public int[] ReadFanLadder() => Ladder;
         public void WriteFanTable(byte[] levels)
         {
@@ -81,6 +111,12 @@ namespace LenovoPowerSwitch.Tests
         {
             var range = Ranges.Single(r => r.Limit == limit);
             if (value < range.Min || value > range.Max || range.Max == range.Min) throw new ArgumentOutOfRangeException(limit + " = " + value);
+            if (Mode == PowerMode.Eco)
+            {
+                EcoLimits[limit] = value;
+                Written.Add(new KeyValuePair<PowerLimit, int>(limit, value));
+                return;
+            }
             if (Mode != PowerMode.Custom) throw new InvalidOperationException("custom mode only");
             if (!IgnoresPower) Limits[limit] = value;
             Written.Add(new KeyValuePair<PowerLimit, int>(limit, value));

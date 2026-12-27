@@ -20,7 +20,7 @@ namespace LenovoPowerSwitch
         void WriteFanTable(byte[] levels);
         /// <summary>The limits that the custom mode has on this PC; may be empty.</summary>
         IReadOnlyList<PowerRange> ReadPowerRanges();
-        /// <summary>Only followed in custom mode.</summary>
+        /// <summary>Followed in custom mode. In ECO, it depends on the PC: the "Auto" mode measures it.</summary>
         void WritePower(PowerLimit limit, int value);
         /// <summary>The value kept by the firmware; null when it does not say.</summary>
         int? ReadPower(PowerLimit limit);
@@ -93,7 +93,7 @@ namespace LenovoPowerSwitch
         public void ChangeMode(PowerMode mode)
         {
             // "Extreme" cuts the power of a Legion Pro 5 16ARX8 at once.
-            if (mode == PowerMode.Extreme || mode == PowerMode.Unknown) throw new ArgumentOutOfRangeException(nameof(mode));
+            if (mode == PowerMode.Extreme || mode == PowerMode.Unknown || mode == PowerMode.Auto) throw new ArgumentOutOfRangeException(nameof(mode));
             using (var input = _gameZone.GetMethodParameters("SetSmartFanMode"))
             {
                 input["Data"] = (uint)mode;

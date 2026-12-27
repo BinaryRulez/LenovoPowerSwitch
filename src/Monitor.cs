@@ -19,8 +19,12 @@ namespace LenovoPowerSwitch
         public IReadOnlyList<PowerRange> PowerRanges = new PowerRange[0];
         /// <summary>Null when no target is active.</summary>
         public TargetStatus Target;
+        /// <summary>Null when the "Auto" mode is not in use.</summary>
+        public AutoStatus Auto;
+        /// <summary>The fan speed of the "Auto" mode, in use or not.</summary>
+        public int AutoFan;
         /// <summary>For the user: with a target, the mode it is based on. Unknown when another program uses the custom mode.</summary>
-        public PowerMode ShownMode => Target != null && !Target.Paused ? Target.Target.Mode : Mode == PowerMode.Custom ? PowerMode.Unknown : Mode;
+        public PowerMode ShownMode => Auto != null && !Auto.Paused ? PowerMode.Auto : Target != null && !Target.Paused ? Target.Target.Mode : Mode == PowerMode.Custom ? PowerMode.Unknown : Mode;
         public string ModeName => Mode == PowerMode.Custom && ShownMode != PowerMode.Custom ? "Personnalisé ailleurs" : ShownMode.Name();
     }
 
@@ -36,6 +40,8 @@ namespace LenovoPowerSwitch
         private readonly TargetFile _file = new TargetFile(Path.Combine(Installer.Folder, "target.txt"));
         private PowerMode _mode; // asked for, Unknown for none
         private Target? _target; // asked for
+        private int _autoFan; // asked for, 0 for none
+        private bool? _learn; // asked for: start or stop
         private volatile bool _stop;
 
         /// <summary>Raised on the UI thread after each reading.</summary>
@@ -43,6 +49,9 @@ namespace LenovoPowerSwitch
 
         /// <summary>Raised on the UI thread when something was not applied, or has stopped: title and reason.</summary>
         public event Action<string, string> Failed;
+
+        /// <summary>Raised on the UI thread when a game is learnt: what was found.</summary>
+        public event Action<string> Learnt;
 
         public Monitor()
         {
@@ -62,6 +71,7 @@ namespace LenovoPowerSwitch
             {
                 _mode = mode;
                 _target = null;
+                _autoFan = 0;
             }
             _wake.Set();
         }
@@ -72,7 +82,26 @@ namespace LenovoPowerSwitch
             {
                 _target = target;
                 _mode = PowerMode.Unknown;
+                _autoFan = 0;
             }
+            _wake.Set();
+        }
+
+        /// <summary>Asks for the "Auto" mode, or for another fan speed in it.</summary>
+        public void RequestAuto(int fanLevel)
+        {
+            lock (_gate)
+            {
+                _autoFan = fanLevel;
+                _mode = PowerMode.Unknown;
+                _target = null;
+            }
+            _wake.Set();
+        }
+
+        public void Learn(bool start)
+        {
+            lock (_gate) _learn = start;
             _wake.Set();
         }
 
@@ -83,23 +112,32 @@ namespace LenovoPowerSwitch
             Firmware firmware = null;
             bool recovered = false;
             using (var clock = new CpuClock())
-            using (var meter = new GpuMeter())
+            using (var meter = new GpuMeter(Installer.CardLimit))
+            using (var games = new GameWatch())
             {
-                var control = new TargetControl(_file, new CpuCap(Installer.CapBackup), clock, meter, CpuClock.BaseMhz, () => DateTime.UtcNow);
+                var cap = new CpuCap(Installer.CapBackup);
+                var auto = new AutoControl(Installer.Folder, cap, clock, meter, games);
+                var control = new TargetControl(_file, cap, clock, meter, CpuClock.BaseMhz, () => DateTime.UtcNow);
                 while (!_stop)
                 {
                     var status = new Status { PluggedIn = PluggedIn };
                     PowerMode mode;
                     Target? target;
+                    int fan;
+                    bool? learn;
                     lock (_gate)
                     {
                         mode = _mode;
                         target = _target;
                         _mode = PowerMode.Unknown;
                         _target = null;
+                        fan = _autoFan;
+                        learn = _learn;
+                        _autoFan = 0;
+                        _learn = null;
                     }
                     string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué"
-                        : target.HasValue ? target.Value.Mode.CustomName() + " non appliqué" : null;
+                        : target.HasValue ? target.Value.Mode.CustomName() + " non appliqué" : fan > 0 ? "Mode Auto non appliqué" : null;
                     try
                     {
                         if (firmware == null) firmware = new Firmware();
@@ -108,18 +146,30 @@ namespace LenovoPowerSwitch
                             recovered = true;
                             what = what ?? (_file.State == TargetState.Off ? null : _file.Target.Mode.CustomName() + " non appliqué");
                             Report(_file.Target.Mode.CustomName() + " est désactivé", control.Recover(firmware, status.PluggedIn));
+                            Report("Mode Auto non repris", auto.Recover(firmware));
                         }
                         if (mode != PowerMode.Unknown)
                         {
                             if (control.Active) control.Stop(firmware, status.PluggedIn);
+                            if (auto.Active) auto.Stop(firmware);
                             firmware.ChangeMode(mode);
                         }
                         else if (target.HasValue)
                         {
                             if (!status.PluggedIn) throw new InvalidOperationException("Branche d'abord le PC sur secteur.");
+                            if (auto.Active) auto.Stop(firmware);
                             control.Start(firmware, target.Value);
                         }
+                        else if (fan > 0)
+                        {
+                            if (!status.PluggedIn) throw new InvalidOperationException("Branche d'abord le PC sur secteur.");
+                            if (control.Active) control.Stop(firmware, status.PluggedIn);
+                            auto.Start(firmware, fan);
+                        }
+                        if (learn == true) auto.Learn();
+                        if (learn == false) auto.StopLearning();
                         if (control.Active) what = _file.Target.Mode.CustomName() + " est désactivé";
+                        if (auto.Active) what = "Le mode Auto est désactivé";
                         Read(firmware, status);
                         if (control.Active)
                         {
@@ -127,7 +177,17 @@ namespace LenovoPowerSwitch
                             Report(what, end);
                             status.Mode = firmware.ReadMode(); // Step may have changed it
                         }
+                        if (auto.Active)
+                        {
+                            Report(what, auto.Step(firmware, status, status.PluggedIn));
+                            status.Mode = firmware.ReadMode();
+                            string found = auto.Finished;
+                            auto.Finished = null;
+                            if (found != null) Post(() => Learnt?.Invoke(found));
+                        }
                         status.Target = control.Describe(status);
+                        status.Auto = auto.Describe();
+                        status.AutoFan = auto.FanLevel;
                     }
                     catch (Exception ex)
                     {
@@ -135,6 +195,7 @@ namespace LenovoPowerSwitch
                         if (what == null) status.Error = ex.Message;
                         else Report(what, ex.Message);
                         if (control.Active) Quietly(() => control.Stop(firmware, status.PluggedIn));
+                        if (auto.Active) Quietly(() => auto.Stop(firmware));
                         firmware?.Dispose(); // look for it again next time, for example after sleep
                         firmware = null;
                         if (status.Error == null)
@@ -144,9 +205,10 @@ namespace LenovoPowerSwitch
                         }
                     }
                     Post(() => Updated?.Invoke(status));
-                    _wake.WaitOne(control.Active ? TargetPeriodMs : PeriodMs);
+                    _wake.WaitOne(control.Active || auto.Active ? TargetPeriodMs : PeriodMs);
                 }
                 Quietly(() => control.Suspend(firmware, PluggedIn));
+                Quietly(() => auto.Suspend(firmware));
             }
             firmware?.Dispose();
         }
