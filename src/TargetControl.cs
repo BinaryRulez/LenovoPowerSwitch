@@ -83,7 +83,7 @@ namespace LenovoPowerSwitch
                 if (firmware.ReadMode() != PowerMode.Custom) firmware.ChangeMode(PowerMode.Custom);
                 if (_governor == null) firmware.UsePerformancePower(out _sustained, out _boost);
                 firmware.WriteFanTable(FanTable.For(target.FanLevel));
-                _governor = new Governor(target.Celsius, _ladder[target.FanLevel - 1], target.FanLevel < _ladder.Length ? _ladder[target.FanLevel] : 0, _baseMhz, _applied);
+                _governor = new Governor(target.Celsius, _ladder[target.FanLevel - 1], target.FanLevel < _ladder.Length ? _ladder[target.FanLevel] : 0, _baseMhz, _governor);
                 _started = _last = _now();
                 _missing = _slow = 0;
                 _tableSentAgain = false;

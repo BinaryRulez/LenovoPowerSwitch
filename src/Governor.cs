@@ -35,15 +35,15 @@ namespace LenovoPowerSwitch
 
         /// <param name="fanRpm">The speed asked for.</param>
         /// <param name="nextRpm">The next speed of the firmware; 0 when there is none.</param>
-        /// <param name="limit">Where to start from; 0 = no limit.</param>
-        public Governor(int celsius, int fanRpm, int nextRpm, int baseMhz, uint limit = 0)
+        /// <param name="previous">Goes on from what it had found; null when there is none.</param>
+        public Governor(int celsius, int fanRpm, int nextRpm, int baseMhz, Governor previous = null)
         {
-            Limit = limit;
             double known = baseMhz > 0 ? baseMhz : 2400;
             _ceiling = _celsius = celsius;
             _tooFast = nextRpm > fanRpm ? fanRpm + 0.4 * (nextRpm - fanRpm) : double.MaxValue;
             _lowest = (uint)Math.Max(800, Math.Floor(0.4 * known / StepMhz) * StepMhz);
-            _peak = 1.5 * known; // above the turbo of most laptops: a limit is only removed once it changes nothing
+            _peak = Math.Max(1.4 * known, previous?._peak ?? 0); // about the turbo of a laptop: a limit is only removed once it changes nothing
+            Limit = previous?.Limit ?? 0;
         }
 
         /// <summary>The frequency limit to apply now, in MHz; 0 = none.</summary>
@@ -76,7 +76,7 @@ namespace LenovoPowerSwitch
 
             if (Limit > 0 && load > 50) _ignored = mhz > 1.15 * Limit ? _ignored + 1 : 0;
             if (excess > 0.5) Lower(excess, mhz);
-            else if (excess < -1.2 && Limit > 0 && !(load < 10) && _binding) Raise(excess);
+            else if (excess < -1.2 && Limit > 0 && !(load < 10) && (_binding || Limit >= _peak)) Raise(excess);
         }
 
         private void Lower(double excess, double? mhz)
