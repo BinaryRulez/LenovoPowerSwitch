@@ -26,6 +26,9 @@ namespace LenovoPowerSwitch
         /// <summary>The processor limit from before the program changed it.</summary>
         public static readonly string CapBackup = Path.Combine(Folder, "processor-limit.txt");
 
+        /// <summary>Exists while the graphics card has a frequency limit set by the program.</summary>
+        public static readonly string CardLimit = Path.Combine(Folder, "graphics-limit.txt");
+
         public static readonly string InstalledExe = Path.Combine(Folder, Name + ".exe");
         public static readonly string CurrentExe = Assembly.GetExecutingAssembly().Location;
 
@@ -56,6 +59,7 @@ namespace LenovoPowerSwitch
         {
             StopRunningInstance();
             new CpuCap(CapBackup).Restore(); // in case it could not do it itself
+            new GpuMeter(CardLimit).Dispose();
             RunSchtasks("/delete /f /tn " + Name);
             Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, false);
             File.Delete(Shortcut);

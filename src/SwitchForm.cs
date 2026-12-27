@@ -72,7 +72,7 @@ namespace LenovoPowerSwitch
 
             int left = iconArea.Right + margin, width = Width - left - margin;
             Color title = Enabled ? Color.White : SwitchForm.Muted, detail = _active ? Color.White : SwitchForm.Muted;
-            string description = Detail ?? (Enabled || Mode != PowerMode.Performance && Mode != PowerMode.Custom ? Mode.Description() : "Disponible sur secteur uniquement");
+            string description = Detail ?? (Enabled || Mode != PowerMode.Performance && !Mode.IsOwn() ? Mode.Description() : "Disponible sur secteur uniquement");
             using (var bold = new Font("Segoe UI Semibold", 12.5f * _scale * 96 / 72, GraphicsUnit.Pixel))
             using (var normal = new Font("Segoe UI", 9 * _scale * 96 / 72, GraphicsUnit.Pixel))
             {
@@ -92,11 +92,15 @@ namespace LenovoPowerSwitch
         private readonly Label _cpu, _gpu, _fan, _message;
         private readonly List<Control> _readings = new List<Control>();
         private readonly TargetPanel _panel;
+        private readonly EcoTestPanel _ecoTest;
         private readonly float _scale;
         private bool _wide;
 
         public event Action<PowerMode> ModeRequested;
         public event Action<Target> TargetRequested;
+
+        /// <summary>The buttons of "ECO Test": the part to start, or None to stop.</summary>
+        public event Action<EcoTestPart> EcoTestRun;
 
         /// <summary>The values shown in the panel for the current mode, active or not.</summary>
         public Target Target => _panel.Target;
@@ -119,13 +123,13 @@ namespace LenovoPowerSwitch
             ClientSize = new Size(Px(360), Px(350));
 
             int y = Px(12);
-            foreach (var mode in PowerModes.Targets)
+            foreach (var mode in PowerModes.Choices)
             {
-                var button = new ModeButton(mode, scale) { Bounds = new Rectangle(Px(12), y, Px(336), Px(66)), Visible = mode != PowerMode.Custom };
+                var button = new ModeButton(mode, scale) { Bounds = new Rectangle(Px(12), y, Px(336), Px(66)), Visible = !mode.IsOwn() };
                 button.Click += (s, e) => ModeRequested?.Invoke(mode);
                 _buttons.Add(button);
                 Controls.Add(button);
-                if (mode != PowerMode.Custom) y += Px(74); // "Perso" comes with the panel
+                if (!mode.IsOwn()) y += Px(74); // the others come with the panel
             }
 
             int below = Controls.Count;
@@ -140,6 +144,9 @@ namespace LenovoPowerSwitch
             _panel.Requested += target => TargetRequested?.Invoke(target);
             _panel.StopRequested += () => ModeRequested?.Invoke(_panel.Target.PowerSource);
             Controls.Add(_panel);
+            _ecoTest = new EcoTestPanel(scale) { Bounds = _panel.Bounds, Visible = false };
+            _ecoTest.RunRequested += part => EcoTestRun?.Invoke(part);
+            Controls.Add(_ecoTest);
         }
 
         private const int PanelWidth = 372, PanelHeight = 590;
@@ -179,7 +186,7 @@ namespace LenovoPowerSwitch
             bool custom = status.Target != null && !status.Target.Paused;
             foreach (var button in _buttons)
             {
-                bool onMains = button.Mode == PowerMode.Performance || button.Mode == PowerMode.Custom;
+                bool onMains = button.Mode == PowerMode.Performance || button.Mode.IsOwn();
                 button.Active = button.Mode == status.ShownMode;
                 button.Enabled = status.Error == null && (!onMains || status.PluggedIn);
                 button.Detail = custom && button.Active ? (button.Mode == PowerMode.Custom ? "" : "Sur mesure : ") + Describe(status.Target.Target, status.FanLadder) : null;
@@ -195,12 +202,15 @@ namespace LenovoPowerSwitch
                 int right = Right, bottom = Bottom;
                 ClientSize = new Size(Px(360 + PanelWidth + 12), Px(PanelHeight + 24));
                 if (Visible) Location = new Point(Math.Max(0, right - Width), Math.Max(0, bottom - Height));
-                for (int i = 0; i < _buttons.Count; i++) _buttons[i].Bounds = new Rectangle(Px(12), Px(12 + 115 * i), Px(336), Px(105));
-                _buttons[_buttons.Count - 1].Visible = true;
+                for (int i = 0; i < _buttons.Count; i++) _buttons[i].Bounds = new Rectangle(Px(12), Px(12 + 93 * i), Px(336), Px(84));
+                foreach (var button in _buttons) button.Visible = true;
                 foreach (var reading in _readings) reading.Top += Px(480) - Px(12) - 3 * Px(74);
-                _panel.Visible = true;
             }
-            if (_wide) _panel.ShowStatus(status);
+            if (!_wide) return;
+            _ecoTest.Visible = status.EcoTest != null;
+            _panel.Visible = status.EcoTest == null;
+            if (status.EcoTest == null) _panel.ShowStatus(status);
+            _ecoTest.ShowStatus(status);
         }
 
         /// <summary>Shows the window above the notification area.</summary>

@@ -37,6 +37,16 @@ Le bouton « Copier » d'un mode prend sa couleur quand toutes les puissances so
 
 « OK » à côté d'une valeur : le PC l'a gardée. « ≠ » : il en garde une autre. Lenovo Vantage peut les changer : ferme-le dans ce cas.
 
+## ECO Test
+
+Un mode temporaire, pour savoir si le PC garde la ventilation d'ECO quand on change d'autres réglages. Pendant un jeu, sur une scène fixe, le programme mesure ce que le PC fait vraiment : watts, fréquences, FPS, températures, ventilateur.
+
+1. Dans le jeu, désactive V-Sync et la limite de FPS.
+2. Choisis « ECO Test », lance un test, puis reviens tout de suite dans le jeu.
+3. À la notification, clique sur « Copier le résultat ».
+
+Le test 1 (puissance) demande une scène lourde, sous 55 FPS. Le test 2 (limiteur à 60 FPS) demande une scène légère, et arrête les services Lenovo Vantage et Legion Zone pendant une minute environ. Le ventilateur ne reçoit que sa table d'usine. À la fin, le PC revient en ECO avec ses valeurs d'usine. Après un plantage, elles sont remises au démarrage suivant.
+
 ## Sécurités
 
 - Le programme ne peut pas ralentir le ventilateur sous la courbe d'usine : la table envoyée est toujours au moins égale à celle d'usine. Si le programme plante, le PC accélère donc son ventilateur tout seul quand il chauffe.

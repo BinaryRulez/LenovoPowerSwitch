@@ -19,8 +19,10 @@ namespace LenovoPowerSwitch
         public IReadOnlyList<PowerRange> PowerRanges = new PowerRange[0];
         /// <summary>Null when no target is active.</summary>
         public TargetStatus Target;
+        /// <summary>Null when the "ECO Test" mode is not in use.</summary>
+        public EcoTestStatus EcoTest;
         /// <summary>For the user: with a target, the mode it is based on. Unknown when another program uses the custom mode.</summary>
-        public PowerMode ShownMode => Target != null && !Target.Paused ? Target.Target.Mode : Mode == PowerMode.Custom ? PowerMode.Unknown : Mode;
+        public PowerMode ShownMode => EcoTest != null ? PowerMode.EcoTest : Target != null && !Target.Paused ? Target.Target.Mode : Mode == PowerMode.Custom ? PowerMode.Unknown : Mode;
         public string ModeName => Mode == PowerMode.Custom && ShownMode != PowerMode.Custom ? "Personnalisé ailleurs" : ShownMode.Name();
     }
 
@@ -36,6 +38,8 @@ namespace LenovoPowerSwitch
         private readonly TargetFile _file = new TargetFile(Path.Combine(Installer.Folder, "target.txt"));
         private PowerMode _mode; // asked for, Unknown for none
         private Target? _target; // asked for
+        private bool _ecoTest; // asked for
+        private EcoTestPart? _run; // asked for, None to stop
         private volatile bool _stop;
 
         /// <summary>Raised on the UI thread after each reading.</summary>
@@ -43,6 +47,9 @@ namespace LenovoPowerSwitch
 
         /// <summary>Raised on the UI thread when something was not applied, or has stopped: title and reason.</summary>
         public event Action<string, string> Failed;
+
+        /// <summary>Raised on the UI thread when "ECO Test" has its answer.</summary>
+        public event Action<string> Tested;
 
         public Monitor()
         {
@@ -62,6 +69,7 @@ namespace LenovoPowerSwitch
             {
                 _mode = mode;
                 _target = null;
+                _ecoTest = false;
             }
             _wake.Set();
         }
@@ -72,7 +80,25 @@ namespace LenovoPowerSwitch
             {
                 _target = target;
                 _mode = PowerMode.Unknown;
+                _ecoTest = false;
             }
+            _wake.Set();
+        }
+
+        public void RequestEcoTest()
+        {
+            lock (_gate)
+            {
+                _ecoTest = true;
+                _mode = PowerMode.Unknown;
+                _target = null;
+            }
+            _wake.Set();
+        }
+
+        public void RunEcoTest(EcoTestPart part)
+        {
+            lock (_gate) _run = part;
             _wake.Set();
         }
 
@@ -83,23 +109,32 @@ namespace LenovoPowerSwitch
             Firmware firmware = null;
             bool recovered = false;
             using (var clock = new CpuClock())
-            using (var meter = new GpuMeter())
+            using (var meter = new GpuMeter(Installer.CardLimit))
+            using (var games = new GameWatch())
             {
-                var control = new TargetControl(_file, new CpuCap(Installer.CapBackup), clock, meter, CpuClock.BaseMhz, () => DateTime.UtcNow);
+                var cap = new CpuCap(Installer.CapBackup);
+                var test = new EcoTest(Installer.Folder, cap, clock, meter, games, new Surroundings());
+                var control = new TargetControl(_file, cap, clock, meter, CpuClock.BaseMhz, () => DateTime.UtcNow);
                 while (!_stop)
                 {
                     var status = new Status { PluggedIn = PluggedIn };
                     PowerMode mode;
                     Target? target;
+                    bool ecoTest;
+                    EcoTestPart? run;
                     lock (_gate)
                     {
                         mode = _mode;
                         target = _target;
                         _mode = PowerMode.Unknown;
                         _target = null;
+                        ecoTest = _ecoTest;
+                        run = _run;
+                        _ecoTest = false;
+                        _run = null;
                     }
                     string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué"
-                        : target.HasValue ? target.Value.Mode.CustomName() + " non appliqué" : null;
+                        : target.HasValue ? target.Value.Mode.CustomName() + " non appliqué" : ecoTest ? "ECO Test non appliqué" : null;
                     try
                     {
                         if (firmware == null) firmware = new Firmware();
@@ -108,18 +143,30 @@ namespace LenovoPowerSwitch
                             recovered = true;
                             what = what ?? (_file.State == TargetState.Off ? null : _file.Target.Mode.CustomName() + " non appliqué");
                             Report(_file.Target.Mode.CustomName() + " est désactivé", control.Recover(firmware, status.PluggedIn));
+                            Report("ECO Test", test.Recover(firmware));
                         }
                         if (mode != PowerMode.Unknown)
                         {
                             if (control.Active) control.Stop(firmware, status.PluggedIn);
+                            if (test.Active) test.Stop(firmware);
                             firmware.ChangeMode(mode);
                         }
                         else if (target.HasValue)
                         {
                             if (!status.PluggedIn) throw new InvalidOperationException("Branche d'abord le PC sur secteur.");
+                            if (test.Active) test.Stop(firmware);
                             control.Start(firmware, target.Value);
                         }
+                        else if (ecoTest)
+                        {
+                            if (!status.PluggedIn) throw new InvalidOperationException("Branche d'abord le PC sur secteur.");
+                            if (control.Active) control.Stop(firmware, status.PluggedIn);
+                            test.Start(firmware);
+                        }
+                        if (run > EcoTestPart.None) test.Run(firmware, run.Value);
+                        if (run == EcoTestPart.None) test.Interrupt(firmware, "arrêté avec le bouton");
                         if (control.Active) what = _file.Target.Mode.CustomName() + " est désactivé";
+                        if (test.Active) what = "ECO Test est désactivé";
                         Read(firmware, status);
                         if (control.Active)
                         {
@@ -127,7 +174,16 @@ namespace LenovoPowerSwitch
                             Report(what, end);
                             status.Mode = firmware.ReadMode(); // Step may have changed it
                         }
+                        if (test.Active)
+                        {
+                            Report(what, test.Step(firmware, status, status.PluggedIn));
+                            status.Mode = firmware.ReadMode();
+                            string answer = test.Finished;
+                            test.Finished = null;
+                            if (answer != null) Post(() => Tested?.Invoke(answer));
+                        }
                         status.Target = control.Describe(status);
+                        status.EcoTest = test.Describe();
                     }
                     catch (Exception ex)
                     {
@@ -135,6 +191,7 @@ namespace LenovoPowerSwitch
                         if (what == null) status.Error = ex.Message;
                         else Report(what, ex.Message);
                         if (control.Active) Quietly(() => control.Stop(firmware, status.PluggedIn));
+                        if (test.Active) Quietly(() => test.Stop(firmware));
                         firmware?.Dispose(); // look for it again next time, for example after sleep
                         firmware = null;
                         if (status.Error == null)
@@ -144,9 +201,10 @@ namespace LenovoPowerSwitch
                         }
                     }
                     Post(() => Updated?.Invoke(status));
-                    _wake.WaitOne(control.Active ? TargetPeriodMs : PeriodMs);
+                    _wake.WaitOne(control.Active || test.Active ? TargetPeriodMs : PeriodMs);
                 }
                 Quietly(() => control.Suspend(firmware, PluggedIn));
+                Quietly(() => { if (test.Active) test.Stop(firmware); });
             }
             firmware?.Dispose();
         }

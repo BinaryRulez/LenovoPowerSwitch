@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2] - 2026-12-27
+
+- Version intermédiaire : nouveau mode « ECO Test ». Il cherche si le PC peut garder la ventilation du mode ECO quand on change d'autres réglages.
+- Test 1, dans une scène lourde : puissances d'Équilibré en restant en ECO, réglages un par un, limites de fréquence de la carte graphique et du processeur, puis comparaison avec Équilibré et le mode personnalisé.
+- Test 2, dans une scène légère : d'où vient le limiteur à 60 FPS du mode ECO, et peut-on s'en passer. Les services Lenovo sont arrêtés pendant une minute environ, puis relancés.
+- Le résultat est un texte à copier. À la fin, ou en cas d'arrêt, les valeurs d'usine d'ECO sont remises.
+
 ## [1.4.1] - 2026-12-27
 
 - Perso : les trois puissances qui suivaient le mode copié sans être affichées ont maintenant leur curseur : marge de la carte graphique sur secteur, puissance cédée au processeur, pic du processeur. Des valeurs identiques donnent donc le même réglage, quel que soit le mode copié.
