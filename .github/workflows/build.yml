@@ -21,6 +21,9 @@ jobs:
       - run: dotnet build src -c Release
       - run: dotnet test tests -c Release
       - run: dotnet build testgame -c Release -o testgame/out
+      - name: ECO test script on a simulated PC
+        shell: powershell
+        run: ./tools/test-eco.tests.ps1
       - name: Package
         id: package
         shell: pwsh
