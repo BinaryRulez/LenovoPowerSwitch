@@ -5,7 +5,7 @@ function Set-Clipboard { param([Parameter(ValueFromPipeline)]$text) process { $s
 $factory = @{ 0x01030000 = 75, 102; 0x01010000 = 65, 85; 0x01020000 = 55, 70; 0x01060000 = 35, 55; 0x02020000 = 55, 80; 0x02040000 = 20, 55; 0x020B0000 = 15, 0 }
 
 function Test($label, $takes, $scene, $fan, $break, $want) {
-    $sim = @{ Mode = 2; Time = 0; Values = @{}; Modes = @(); Writes = 0 }
+    $sim = @{ Mode = 2; Time = 0; Values = @{}; Modes = @(); Writes = 0; Pressed = $false }
     foreach ($id in $factory.Keys) { $sim.Values[$id] = $factory[$id][0]; $sim.Values[$id -bor 0x100] = $factory[$id][0] }
     $power = {
         $limit = if ($sim.Mode -eq 2) { 80 } elseif ($takes -lt 0) { 55 } else { $sim.Values[0x02020000 -bor $takes] }
@@ -13,7 +13,7 @@ function Test($label, $takes, $scene, $fan, $break, $want) {
     }
     $SimulatedPc = @{
         Known = { $true }; OnMains = { $break -ne 'battery' -or $sim.Time -lt 130 }
-        Mode = { if ($break -eq 'fnq' -and $sim.Time -gt 130 -and $sim.Time -lt 140) { 3 } else { $sim.Mode } }
+        Mode = { if ($break -eq 'fnq' -and $sim.Time -gt 130 -and -not $sim.Pressed) { $sim.Pressed = $true; $sim.Mode = 3 }; $sim.Mode }
         SetMode = { param($mode) $sim.Mode = $mode; $sim.Modes += $mode }
         Get = {
             param($id)
