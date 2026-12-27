@@ -65,7 +65,7 @@ namespace LenovoPowerSwitch.Tests
             Range(PowerLimit.CpuBoost, 65, 85, 125, 60, 130), Range(PowerLimit.CpuSustained, 55, 70, 75, 50, 85), Range(PowerLimit.CpuPeak, 75, 102, 145, 70, 150),
             Range(PowerLimit.CpuTemperature, 100, 100, 100, 85, 100), Range(PowerLimit.WholeChip, 0, 0, 0, 0, 0), Range(PowerLimit.CpuInGame, 35, 55, 55, 30, 80),
             Range(PowerLimit.GpuDynamicBoost, 10, 0, 20, 0, 20), Range(PowerLimit.GpuPower, 55, 80, 120, 55, 135), Range(PowerLimit.GpuTemperature, 87, 87, 87, 75, 87),
-            Range(PowerLimit.GpuOffsetOnMains, 20, 55, 55, 15, 60), Range(PowerLimit.CpuToGpu, 15, 0, 0, 0, 15),
+            Range(PowerLimit.GpuOffsetOnMains, 20, 55, 55, 15, 60), Range(PowerLimit.GpuToCpu, 15, 0, 0, 0, 15),
         };
 
         private static PowerRange Range(PowerLimit limit, int eco, int balanced, int performance, int min, int max) => new PowerRange

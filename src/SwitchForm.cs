@@ -142,7 +142,7 @@ namespace LenovoPowerSwitch
             Controls.Add(_panel);
         }
 
-        private const int PanelWidth = 372, PanelHeight = 500;
+        private const int PanelWidth = 372, PanelHeight = 590;
 
         private Label AddReading(string title, int column, int y)
         {
@@ -195,9 +195,9 @@ namespace LenovoPowerSwitch
                 int right = Right, bottom = Bottom;
                 ClientSize = new Size(Px(360 + PanelWidth + 12), Px(PanelHeight + 24));
                 if (Visible) Location = new Point(Math.Max(0, right - Width), Math.Max(0, bottom - Height));
-                for (int i = 0; i < _buttons.Count; i++) _buttons[i].Bounds = new Rectangle(Px(12), Px(12 + 95 * i), Px(336), Px(85));
+                for (int i = 0; i < _buttons.Count; i++) _buttons[i].Bounds = new Rectangle(Px(12), Px(12 + 115 * i), Px(336), Px(105));
                 _buttons[_buttons.Count - 1].Visible = true;
-                foreach (var reading in _readings) reading.Top += Px(400) - Px(12) - 3 * Px(74);
+                foreach (var reading in _readings) reading.Top += Px(480) - Px(12) - 3 * Px(74);
                 _panel.Visible = true;
             }
             if (_wide) _panel.ShowStatus(status);

@@ -19,8 +19,10 @@ namespace LenovoPowerSwitch
         GpuDynamicBoost = 0x02010000,
         GpuPower = 0x02020000,
         GpuTemperature = 0x02030000,
+        /// <summary>Added to the total power of the graphics card on mains power.</summary>
         GpuOffsetOnMains = 0x02040000,
-        CpuToGpu = 0x020B0000,
+        /// <summary>What the graphics card may give to the processor.</summary>
+        GpuToCpu = 0x020B0000,
     }
 
     /// <summary>What the firmware says about one limit: the values allowed in custom mode, and the ones of the factory modes.</summary>
@@ -46,11 +48,12 @@ namespace LenovoPowerSwitch
 
     internal static class PowerPlan
     {
-        /// <summary>The limits that the user can change in the "Perso" mode, in display order. The others follow the mode copied.</summary>
+        /// <summary>The limits that the user can change in the "Perso" mode, in display order: every one that
+        /// differs between the factory modes, so that nothing hidden depends on the mode copied.</summary>
         public static readonly PowerLimit[] Adjustable =
         {
-            PowerLimit.GpuPower, PowerLimit.GpuTemperature, PowerLimit.GpuDynamicBoost,
-            PowerLimit.CpuInGame, PowerLimit.CpuSustained, PowerLimit.CpuBoost,
+            PowerLimit.GpuPower, PowerLimit.GpuTemperature, PowerLimit.GpuDynamicBoost, PowerLimit.GpuOffsetOnMains, PowerLimit.GpuToCpu,
+            PowerLimit.CpuInGame, PowerLimit.CpuSustained, PowerLimit.CpuBoost, PowerLimit.CpuPeak,
         };
 
         /// <summary>The value of each limit for a target, always one that the firmware allows.</summary>
