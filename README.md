@@ -15,18 +15,18 @@ L'icône est grise si le mode est personnalisé ou illisible.
 - L'icône suit aussi les changements faits avec Fn+Q ou Lenovo Vantage, en 2 secondes environ.
 - Comme dans Lenovo Vantage, le mode Performance n'est proposé que sur secteur.
 
-## Performance sur mesure
+## Sur mesure
 
-À droite de la fenêtre, ou dans le menu du clic droit : une vitesse de ventilateur et une température maximale du processeur, tenues toutes les deux. Le programme baisse ou relève la fréquence maximale du processeur, par pas de 0,1 GHz, pour garder la meilleure vitesse possible. La fenêtre indique la limite en place et ce qui l'impose.
+À droite de la fenêtre, ou dans le menu du clic droit : une vitesse de ventilateur et une température maximale du processeur, tenues toutes les deux. Cela marche dans les trois modes, et chaque mode garde ses propres réglages. Le programme baisse ou relève la fréquence maximale du processeur, par pas de 0,1 GHz, pour garder la meilleure vitesse possible. La fenêtre indique la limite en place et ce qui l'impose.
 
 - **Ventilateur** : il tourne au moins à la vitesse choisie. S'il accélère, le processeur est ralenti jusqu'à ce qu'il revienne. Si c'est la carte graphique qui chauffe, cela peut ne pas suffire : la fenêtre le dit.
-- **Puissance** : celle du mode Performance.
+- **Puissance** : celle du mode en cours. Le PC ne laisse régler son ventilateur que dans son mode « personnalisé » : le programme y passe et lui donne les limites de puissance du mode choisi.
 - **Arrêter** : bouton « Désactiver », ou n'importe lequel des trois modes, ou Fn+Q. Sur batterie, le réglage est en pause.
 
 Sécurités :
 
 - Le programme ne peut pas ralentir le ventilateur sous la courbe d'usine : la table envoyée est toujours au moins égale à celle d'usine. Si le programme plante, le PC accélère donc son ventilateur tout seul quand il chauffe.
-- Sans température ou sans vitesse de ventilateur pendant 5 secondes, ou si le ventilateur ne suit pas, il s'arrête et remet le mode Performance.
+- Sans température ou sans vitesse de ventilateur pendant 5 secondes, ou si le ventilateur ne suit pas, il s'arrête et remet le mode normal.
 - L'ancienne limite du processeur est sauvegardée avant tout changement, puis remise à l'arrêt, à la désinstallation, ou au démarrage suivant après un plantage.
 - Si le PC s'éteint dans la minute qui suit l'activation, le réglage n'est pas repris au démarrage.
 

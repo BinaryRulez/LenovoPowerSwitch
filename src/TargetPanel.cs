@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace LenovoPowerSwitch
@@ -8,16 +9,16 @@ namespace LenovoPowerSwitch
     /// <summary>The right part of the window: fan speed and temperature to hold, and the limits applied for that.</summary>
     internal sealed class TargetPanel : Panel
     {
-        private static readonly Color On = PowerMode.Performance.Color();
-
         private readonly float _scale;
         private readonly CheckBox _switch;
         private readonly TrackBar _fan, _celsius;
         private readonly Label _fanText, _celsiusText;
         private readonly Label[] _names = new Label[4], _values = new Label[4];
-        private readonly Label _note;
+        private readonly Label _title, _note;
         private readonly Timer _settle = new Timer { Interval = 700 }; // a moving slider is applied once it rests
         private readonly List<Font> _fonts = new List<Font>();
+        private readonly Dictionary<PowerMode, Target> _targets = PowerModes.All.ToDictionary(mode => mode, mode => new Target { Mode = mode }.Checked());
+        private PowerMode _mode = PowerMode.Performance;
         private int[] _ladder;
         private bool _active, _showing;
         private DateTime _asked;
@@ -31,11 +32,11 @@ namespace LenovoPowerSwitch
             BackColor = SwitchForm.Card;
             DoubleBuffered = true;
 
-            AddLabel(PowerModes.CustomName, "Segoe UI Semibold", 12.5f, 14, 9, 230, 26, Color.White);
+            _title = AddLabel("", "Segoe UI Semibold", 12.5f, 14, 9, 230, 26, Color.White);
             _switch = new CheckBox
             {
                 Appearance = Appearance.Button, AutoCheck = false, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleCenter,
-                Bounds = Area(260, 10, 98, 28), Font = NewFont("Segoe UI", 9), ForeColor = Color.White, AccessibleName = PowerModes.CustomName,
+                Bounds = Area(260, 10, 98, 28), Font = NewFont("Segoe UI", 9), ForeColor = Color.White,
             };
             _switch.FlatAppearance.BorderSize = 0;
             _switch.Click += (s, e) =>
@@ -96,8 +97,9 @@ namespace LenovoPowerSwitch
             };
             slider.ValueChanged += (s, e) =>
             {
-                ShowTexts();
                 if (_showing) return;
+                _targets[_mode] = new Target { Mode = _mode, FanLevel = _fan.Value, Celsius = _celsius.Value };
+                ShowTexts();
                 _settle.Stop();
                 _settle.Start();
             };
@@ -105,18 +107,25 @@ namespace LenovoPowerSwitch
             return slider;
         }
 
-        public Target Target
+        /// <summary>The values of the mode shown.</summary>
+        public Target Target => _targets[_mode];
+
+        public void SetTargets(IEnumerable<Target> targets)
         {
-            get => new Target { FanLevel = _fan.Value, Celsius = _celsius.Value };
-            set
-            {
-                value = value.Checked();
-                _showing = true;
-                _fan.Value = value.FanLevel;
-                _celsius.Value = value.Celsius;
-                _showing = false;
-                ShowTexts();
-            }
+            foreach (var target in targets) _targets[target.Mode] = target.Checked();
+            ShowMode(_mode);
+        }
+
+        private void ShowMode(PowerMode mode)
+        {
+            _settle.Stop(); // it belonged to the other mode
+            _mode = mode;
+            _title.Text = _switch.AccessibleName = mode.CustomName();
+            _showing = true;
+            _fan.Value = Target.FanLevel;
+            _celsius.Value = Target.Celsius;
+            _showing = false;
+            ShowTexts();
         }
 
         private void ShowTexts()
@@ -130,7 +139,7 @@ namespace LenovoPowerSwitch
             _active = active;
             _switch.Checked = active;
             _switch.Text = active ? "Désactiver" : "Activer";
-            _switch.BackColor = _switch.FlatAppearance.CheckedBackColor = active ? On : Color.FromArgb(75, 83, 105);
+            _switch.BackColor = _switch.FlatAppearance.CheckedBackColor = active ? _mode.Color() : Color.FromArgb(75, 83, 105);
         }
 
         public void ShowStatus(Status status)
@@ -141,6 +150,12 @@ namespace LenovoPowerSwitch
                 ShowTexts();
             }
             var target = status.Target;
+            var mode = target?.Target.Mode ?? status.Mode;
+            if (mode != _mode && _targets.ContainsKey(mode))
+            {
+                ShowMode(mode);
+                ShowSwitch(target != null);
+            }
             // Right after a click, the reading may still be the one from before.
             if ((target != null) == _active || (DateTime.UtcNow - _asked).TotalSeconds > 4) ShowSwitch(target != null);
             _switch.Enabled = status.Error == null && (status.PluggedIn || target != null);

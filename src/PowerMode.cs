@@ -18,8 +18,8 @@ namespace LenovoPowerSwitch
         /// <summary>The modes offered to the user, in display order.</summary>
         public static readonly PowerMode[] All = { PowerMode.Eco, PowerMode.Balanced, PowerMode.Performance };
 
-        /// <summary>The performance mode with a fan speed and a temperature chosen by the user.</summary>
-        public const string CustomName = "Performance sur mesure";
+        /// <summary>One of the three modes, with a fan speed and a temperature chosen by the user.</summary>
+        public static string CustomName(this PowerMode mode) => mode.Name() + " sur mesure";
 
         public static string Name(this PowerMode mode)
         {

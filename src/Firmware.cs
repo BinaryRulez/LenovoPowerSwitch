@@ -18,8 +18,8 @@ namespace LenovoPowerSwitch
         int[] ReadFanLadder();
         /// <summary>Only followed in custom mode.</summary>
         void WriteFanTable(byte[] levels);
-        /// <summary>Gives the custom mode the power limits of the performance mode, and tells the ones of the processor.</summary>
-        void UsePerformancePower(out int? sustainedWatts, out int? boostWatts);
+        /// <summary>Gives the custom mode the power limits of one of the three modes, and tells the ones of the processor.</summary>
+        void UsePowerOf(PowerMode mode, out int? sustainedWatts, out int? boostWatts);
     }
 
     /// <summary>
@@ -142,17 +142,18 @@ namespace LenovoPowerSwitch
             }
         }
 
-        public void UsePerformancePower(out int? sustainedWatts, out int? boostWatts)
+        public void UsePowerOf(PowerMode mode, out int? sustainedWatts, out int? boostWatts)
         {
-            const uint Performance = 0x0300, Custom = 0xFF00;
+            const uint Custom = 0xFF00;
+            uint source = (uint)mode << 8;
             var limits = new Dictionary<uint, long[]>();
             foreach (var row in Rows("LENOVO_CAPABILITY_DATA_01"))
                 using (row)
                     limits[Convert.ToUInt32(row["IDs"])] = new[] { Convert.ToInt64(row["DefaultValue"]), Convert.ToInt64(row["MinValue"]), Convert.ToInt64(row["MaxValue"]) };
             foreach (uint id in PowerLimits)
             {
-                // The factory value of the performance mode, inside the range that the firmware gives for the custom mode.
-                if (!limits.TryGetValue(id | Performance, out var factory) || !limits.TryGetValue(id | Custom, out var range)) continue;
+                // The factory value of that mode, inside the range that the firmware gives for the custom mode.
+                if (!limits.TryGetValue(id | source, out var factory) || !limits.TryGetValue(id | Custom, out var range)) continue;
                 if (range[2] <= range[1] || factory[0] < 0 || factory[0] == 0 && id < 0x02000000) continue;
                 WriteFeature(id, (uint)Math.Max(range[1], Math.Min(range[2], factory[0])));
             }
