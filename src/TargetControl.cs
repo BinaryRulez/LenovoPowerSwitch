@@ -18,7 +18,8 @@ namespace LenovoPowerSwitch
     }
 
     /// <summary>
-    /// Holds a fan speed and a temperature: custom mode of the firmware with the power limits of the performance mode, a fan
+    /// Holds a fan speed and a temperature: custom mode of the firmware (the only one
+    /// where it follows a fan table) with the power limits of the mode chosen by the user, a fan
     /// table for the lowest fan speed, and a processor frequency limit that follows the Governor.
     /// Whatever goes wrong, it ends with the frequency limit removed and the fans back under a factory mode.
     /// Use from one thread only.
@@ -75,13 +76,14 @@ namespace LenovoPowerSwitch
             target = target.Checked();
             _ladder = firmware.ReadFanLadder();
             if (_ladder == null) throw new InvalidOperationException("Ce PC ne permet pas de régler son ventilateur.");
+            bool sameMode = _governor != null && _file.Target.Mode == target.Mode;
             _file.Target = target;
             Save(TargetState.Trying);
             _paused = false;
             try
             {
                 if (firmware.ReadMode() != PowerMode.Custom) firmware.ChangeMode(PowerMode.Custom);
-                if (_governor == null) firmware.UsePerformancePower(out _sustained, out _boost);
+                if (!sameMode) firmware.UsePowerOf(target.Mode, out _sustained, out _boost);
                 firmware.WriteFanTable(FanTable.For(target.FanLevel));
                 _governor = new Governor(target.Celsius, _ladder[target.FanLevel - 1], target.FanLevel < _ladder.Length ? _ladder[target.FanLevel] : 0, _baseMhz, _governor);
                 _started = _last = _now();
@@ -122,9 +124,11 @@ namespace LenovoPowerSwitch
             if (controlled || firmware?.ReadMode() == PowerMode.Custom) LeaveCustomMode(firmware, pluggedIn);
         }
 
-        private static void LeaveCustomMode(IFirmware firmware, bool pluggedIn)
+        private void LeaveCustomMode(IFirmware firmware, bool pluggedIn)
         {
-            if (firmware?.ReadMode() == PowerMode.Custom) firmware.ChangeMode(pluggedIn ? PowerMode.Performance : PowerMode.Balanced);
+            var mode = _file.Target.Mode;
+            if (!pluggedIn && mode == PowerMode.Performance) mode = PowerMode.Balanced; // performance needs mains power
+            if (firmware?.ReadMode() == PowerMode.Custom) firmware.ChangeMode(mode);
         }
 
         /// <summary>To be called every second while Active.</summary>

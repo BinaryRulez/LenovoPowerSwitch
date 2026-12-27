@@ -54,7 +54,13 @@ namespace LenovoPowerSwitch.Tests
             Table = levels;
             TablesWritten++;
         }
-        public void UsePerformancePower(out int? sustained, out int? boost) { sustained = 100; boost = 125; }
+        public PowerMode Power;
+        public void UsePowerOf(PowerMode mode, out int? sustained, out int? boost)
+        {
+            Power = mode;
+            sustained = mode == PowerMode.Eco ? 55 : 100;
+            boost = sustained + 25;
+        }
         public void Set(uint mhz) => Cap = mhz;
         public void Restore() { Cap = 0; Restored++; }
         public void Read(out double? mhz, out double? load) { mhz = Mhz; load = Load; }

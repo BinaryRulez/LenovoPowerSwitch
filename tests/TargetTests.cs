@@ -200,6 +200,58 @@ namespace LenovoPowerSwitch.Tests
             Assert.Equal(77, _control.Target.Celsius);
         }
 
+        [Theory]
+        [InlineData("Eco")]
+        [InlineData("Balanced")]
+        [InlineData("Performance")]
+        public void Works_in_each_mode(string name)
+        {
+            var mode = (PowerMode)Enum.Parse(typeof(PowerMode), name);
+            _pc.Mode = mode;
+            _control.Start(_pc, new Target { Mode = mode, FanLevel = 5, Celsius = 80 });
+            Assert.Equal(PowerMode.Custom, _pc.Mode);
+            Assert.Equal(mode, _pc.Power);
+            var status = _pc.Second();
+            status.Target = _control.Describe(status);
+            Assert.Equal(mode, status.ShownMode);
+            _pc.MuteTemperature = true;
+            Assert.NotNull(Run(10));
+            AssertFactory(mode);
+        }
+
+        [Fact]
+        public void Goes_from_one_mode_to_another()
+        {
+            _control.Start(_pc, new Target { Mode = PowerMode.Eco, FanLevel = 2, Celsius = 70 });
+            Run(70);
+            _control.Start(_pc, new Target { Mode = PowerMode.Balanced, FanLevel = 6, Celsius = 82 });
+            Assert.Equal(PowerMode.Balanced, _pc.Power);
+            Run(70);
+
+            var file = new TargetFile(_path);
+            Assert.Equal(PowerMode.Balanced, file.Target.Mode);
+            var eco = file.All.Single(t => t.Mode == PowerMode.Eco);
+            Assert.Equal(2, eco.FanLevel);
+            Assert.Equal(70, eco.Celsius);
+
+            _control.Suspend(_pc, true);
+            Assert.Equal(PowerMode.Balanced, _pc.Mode);
+            _control = NewControl();
+            _control.Recover(_pc, true);
+            Assert.Equal(PowerMode.Balanced, _pc.Power);
+        }
+
+        [Fact]
+        public void Keeps_the_settings_of_version_1_2_0()
+        {
+            File.WriteAllText(_path, "fan=7\r\ncelsius=78\r\nstate=On\r\n");
+            var file = new TargetFile(_path);
+            Assert.Equal(PowerMode.Performance, file.Target.Mode);
+            Assert.Equal(7, file.Target.FanLevel);
+            Assert.Equal(78, file.Target.Celsius);
+            Assert.Equal(TargetState.On, file.State);
+        }
+
         [Fact]
         public void Sends_the_fan_table_again_after_sleep()
         {

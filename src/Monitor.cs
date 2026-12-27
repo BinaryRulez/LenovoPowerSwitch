@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -16,6 +17,8 @@ namespace LenovoPowerSwitch
         public int[] FanLadder;
         /// <summary>Null when no target is active.</summary>
         public TargetStatus Target;
+        /// <summary>For the user: with a target, the mode it is based on.</summary>
+        public PowerMode ShownMode => Target != null && !Target.Paused ? Target.Target.Mode : Mode;
     }
 
     /// <summary>Talks to the firmware from its own thread, so that a slow answer never freezes the window.</summary>
@@ -40,12 +43,12 @@ namespace LenovoPowerSwitch
 
         public Monitor()
         {
-            Target = _file.Target;
+            Targets = _file.All;
             _thread = new Thread(Run) { IsBackground = true, Name = "Firmware" };
         }
 
-        /// <summary>The last target used.</summary>
-        public Target Target { get; }
+        /// <summary>The last targets used, one for each mode.</summary>
+        public IEnumerable<Target> Targets { get; }
 
         public void Start() => _thread.Start();
 
@@ -92,15 +95,15 @@ namespace LenovoPowerSwitch
                         _target = null;
                     }
                     string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué"
-                        : target.HasValue ? PowerModes.CustomName + " non appliqué" : null;
+                        : target.HasValue ? target.Value.Mode.CustomName() + " non appliqué" : null;
                     try
                     {
                         if (firmware == null) firmware = new Firmware();
                         if (!recovered)
                         {
                             recovered = true;
-                            what = what ?? (_file.State == TargetState.Off ? null : PowerModes.CustomName + " non appliqué");
-                            Report(PowerModes.CustomName + " est désactivé", control.Recover(firmware, status.PluggedIn));
+                            what = what ?? (_file.State == TargetState.Off ? null : _file.Target.Mode.CustomName() + " non appliqué");
+                            Report(_file.Target.Mode.CustomName() + " est désactivé", control.Recover(firmware, status.PluggedIn));
                         }
                         if (mode != PowerMode.Unknown)
                         {
@@ -112,7 +115,7 @@ namespace LenovoPowerSwitch
                             if (!status.PluggedIn) throw new InvalidOperationException("Branche d'abord le PC sur secteur.");
                             control.Start(firmware, target.Value);
                         }
-                        if (control.Active) what = PowerModes.CustomName + " est désactivé";
+                        if (control.Active) what = _file.Target.Mode.CustomName() + " est désactivé";
                         Read(firmware, status);
                         if (control.Active)
                         {

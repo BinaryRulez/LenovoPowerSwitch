@@ -11,12 +11,15 @@ namespace LenovoPowerSwitch
     {
         public const int MinCelsius = 60, MaxCelsius = 95;
 
+        /// <summary>The mode it is based on: its power limits are kept.</summary>
+        public PowerMode Mode;
         /// <summary>1 to 10, the levels of the firmware.</summary>
         public int FanLevel;
         public int Celsius;
 
         public Target Checked() => new Target
         {
+            Mode = Array.IndexOf(PowerModes.All, Mode) < 0 ? PowerMode.Performance : Mode,
             FanLevel = Math.Max(1, Math.Min(FanTable.Levels, FanLevel)),
             Celsius = Math.Max(MinCelsius, Math.Min(MaxCelsius, Celsius)),
         };
@@ -60,13 +63,34 @@ namespace LenovoPowerSwitch
         On,
     }
 
-    /// <summary>The target and its state, kept in a small text file.</summary>
+    /// <summary>The targets of the three modes, the one in use and its state, kept in a small text file.</summary>
     internal sealed class TargetFile
     {
         private readonly string _path;
 
-        public Target Target = new Target { FanLevel = 5, Celsius = 85 };
+        private readonly Dictionary<PowerMode, Target> _targets = new[]
+        {
+            new Target { Mode = PowerMode.Eco, FanLevel = 3, Celsius = 75 },
+            new Target { Mode = PowerMode.Balanced, FanLevel = 4, Celsius = 80 },
+            new Target { Mode = PowerMode.Performance, FanLevel = 5, Celsius = 85 },
+        }.ToDictionary(t => t.Mode);
+        private PowerMode _mode = PowerMode.Performance;
+
         public TargetState State;
+
+        /// <summary>The target in use, or the last one. Setting it keeps the ones of the other modes.</summary>
+        public Target Target
+        {
+            get => _targets[_mode];
+            set
+            {
+                value = value.Checked();
+                _mode = value.Mode;
+                _targets[_mode] = value;
+            }
+        }
+
+        public IEnumerable<Target> All => _targets.Values.ToArray();
 
         public TargetFile(string path)
         {
@@ -81,15 +105,24 @@ namespace LenovoPowerSwitch
                 }
             }
             catch (IOException) { } // first start
-            if (values.TryGetValue("fan", out string fan) && int.TryParse(fan, out int level)) Target.FanLevel = level;
-            if (values.TryGetValue("celsius", out string max) && int.TryParse(max, out int celsius)) Target.Celsius = celsius;
+            // Version 1.2.0 only had the performance mode, under these names.
+            Load(values, PowerMode.Performance, "fan", "celsius");
+            foreach (var mode in PowerModes.All) Load(values, mode, "fan." + mode, "celsius." + mode);
+            _mode = values.TryGetValue("mode", out string name) && Enum.TryParse(name, out PowerMode used) && _targets.ContainsKey(used) ? used : PowerMode.Performance;
             if (values.TryGetValue("state", out string state)) Enum.TryParse(state, out State);
-            Target = Target.Checked();
+        }
+
+        private void Load(Dictionary<string, string> values, PowerMode mode, string fan, string celsius)
+        {
+            if (values.TryGetValue(fan, out string text) && int.TryParse(text, out int level)
+                && values.TryGetValue(celsius, out text) && int.TryParse(text, out int degrees))
+                _targets[mode] = new Target { Mode = mode, FanLevel = level, Celsius = degrees }.Checked();
         }
 
         public void Save()
         {
-            string text = string.Format(CultureInfo.InvariantCulture, "fan={0}\r\ncelsius={1}\r\nstate={2}\r\n", Target.FanLevel, Target.Celsius, State);
+            string text = "mode=" + _mode + "\r\nstate=" + State + "\r\n" + string.Concat(_targets.Values.Select(t =>
+                string.Format(CultureInfo.InvariantCulture, "fan.{0}={1}\r\ncelsius.{0}={2}\r\n", t.Mode, t.FanLevel, t.Celsius)));
             // Written through to the disk: "Trying" must survive a sudden power off.
             using (var stream = new FileStream(_path, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))
             using (var writer = new StreamWriter(stream))

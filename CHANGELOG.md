@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.0] - 2026-12-27
+
+- « Sur mesure » dans chaque mode : ECO, Équilibré et Performance. L'activation garde le mode en cours, avec sa puissance et la couleur de son icône.
+- Chaque mode garde ses propres réglages de ventilateur et de température.
+- Dans le menu du clic droit, un clic active ou désactive le réglage du mode en cours.
+
 ## [1.2.0] - 2026-12-27
 
 - « Performance sur mesure » : tu choisis une vitesse de ventilateur et une température maximale du processeur. Le programme cherche en continu la fréquence la plus haute qui respecte les deux.

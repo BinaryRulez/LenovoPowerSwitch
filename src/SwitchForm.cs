@@ -97,8 +97,10 @@ namespace LenovoPowerSwitch
         public event Action<PowerMode> ModeRequested;
         public event Action<Target> TargetRequested;
 
-        /// <summary>The values shown in the panel, active or not.</summary>
-        public Target Target { get => _panel.Target; set => _panel.Target = value; }
+        /// <summary>The values shown in the panel for the current mode, active or not.</summary>
+        public Target Target => _panel.Target;
+
+        public void SetTargets(IEnumerable<Target> targets) => _panel.SetTargets(targets);
 
         public SwitchForm(float scale)
         {
@@ -130,7 +132,7 @@ namespace LenovoPowerSwitch
 
             _panel = new TargetPanel(scale) { Bounds = new Rectangle(Px(360), Px(12), Px(PanelWidth), Px(326)), Visible = false };
             _panel.Requested += target => TargetRequested?.Invoke(target);
-            _panel.StopRequested += () => ModeRequested?.Invoke(PowerMode.Performance);
+            _panel.StopRequested += () => ModeRequested?.Invoke(_panel.Target.Mode);
             Controls.Add(_panel);
         }
 
@@ -172,9 +174,9 @@ namespace LenovoPowerSwitch
             foreach (var button in _buttons)
             {
                 bool performance = button.Mode == PowerMode.Performance;
-                button.Active = button.Mode == status.Mode || performance && custom;
+                button.Active = button.Mode == status.ShownMode;
                 button.Enabled = status.Error == null && (!performance || status.PluggedIn);
-                if (performance) button.Detail = custom ? "Sur mesure : " + Describe(status.Target.Target, status.FanLadder) : null;
+                button.Detail = custom && button.Active ? "Sur mesure : " + Describe(status.Target.Target, status.FanLadder) : null;
             }
             _cpu.Text = Degrees(status.Cpu);
             _gpu.Text = Degrees(status.Gpu);
