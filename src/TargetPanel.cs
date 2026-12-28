@@ -12,7 +12,7 @@ namespace LenovoPowerSwitch
     /// </summary>
     internal sealed class TargetPanel : Panel
     {
-        private const int FirstRow = 246, RowHeight = 25;
+        private const int FirstRow = 274, RowHeight = 25;
         private static readonly Color Warning = Color.FromArgb(255, 190, 110);
         public static readonly Color Neutral = Color.FromArgb(75, 83, 105);
 
@@ -29,13 +29,14 @@ namespace LenovoPowerSwitch
 
         private readonly float _scale;
         private readonly TrackBar _fan;
-        private readonly CheckBox _capped;
+        private readonly TrackBar _celsius;
+        private readonly CheckBox _capped, _heat;
         private readonly Button _optimise;
         private readonly Panel _bar, _done;
         private readonly List<Row> _rows = new List<Row>();
         private readonly List<Button> _copies = new List<Button>();
         private readonly List<Control> _persoOnly = new List<Control>();
-        private readonly Label _title, _game, _copy, _fanValue, _capText, _state, _effects, _now, _note;
+        private readonly Label _title, _game, _copy, _fanValue, _capText, _price, _state, _effects, _now, _note;
         private readonly ToolTip _help = new ToolTip { AutoPopDelay = 15000 };
         private readonly Timer _settle = new Timer { Interval = 700 }; // a moving slider is applied once it rests
         private readonly List<Font> _fonts = new List<Font>();
@@ -72,7 +73,15 @@ namespace LenovoPowerSwitch
             Controls.Add(_capped);
             _capText = AddLabel("", 9, false, 260, 76, 230, 20, SwitchForm.Muted);
 
-            _optimise = NewButton("Optimiser", 14, 102, 472, 34, 10.5f);
+            _heat = new CheckBox { Bounds = Area(17, 101, 150, 22), Font = NewFont(9, false), ForeColor = Color.White, UseMnemonic = false };
+            _celsius = AddSlider("Température maximale", 166, 99, 110, Target.LowestCelsius, HeatLimits.HardCpu);
+            _price = AddLabel("", 9, false, 280, 103, 210, 20, SwitchForm.Muted);
+            foreach (var control in new Control[] { _heat, _celsius }) _help.SetToolTip(control, "Ni le processeur ni la carte graphique ne doivent dépasser cette température. À droite, ce que ça coûte en FPS.");
+            _heat.CheckedChanged += (s, e) => Changed(null);
+            _celsius.ValueChanged += (s, e) => Changed(null);
+            Controls.Add(_heat);
+
+            _optimise = NewButton("Optimiser", 14, 130, 472, 34, 10.5f);
             _optimise.Click += (s, e) =>
             {
                 _asked = DateTime.UtcNow;
@@ -80,23 +89,23 @@ namespace LenovoPowerSwitch
                 ShowOptimise(start);
                 OptimiseRequested?.Invoke(start);
             };
-            _state = AddLabel("", 9, false, 14, 142, 474, 40, Color.White);
-            _bar = new Panel { Bounds = Area(14, 182, 472, 6), BackColor = SwitchForm.Background, Visible = false };
+            _state = AddLabel("", 9, false, 14, 170, 474, 40, Color.White);
+            _bar = new Panel { Bounds = Area(14, 210, 472, 6), BackColor = SwitchForm.Background, Visible = false };
             _done = new Panel { Bounds = new Rectangle(0, 0, 0, Px(6)), BackColor = PowerMode.Custom.Color() };
             _bar.Controls.Add(_done);
             Controls.Add(_bar);
 
-            _copy = AddLabel("Copier", 9, false, 14, 200, 52, 20, SwitchForm.Muted);
+            _copy = AddLabel("Copier", 9, false, 14, 228, 52, 20, SwitchForm.Muted);
             foreach (var mode in PowerModes.All)
             {
-                var button = NewButton(mode.Name(), 66 + 100 * _copies.Count, 195, 96, 26, 9);
+                var button = NewButton(mode.Name(), 66 + 100 * _copies.Count, 223, 96, 26, 9);
                 button.AccessibleName = "Copier " + mode.Name();
                 button.Click += (s, e) => Copy(mode);
                 _help.SetToolTip(button, "Reprend les puissances d'usine du mode " + mode.Name());
                 _copies.Add(button);
             }
-            _effects = AddLabel("Si tu le baisses :", 9, false, 356, 224, 132, 20, SwitchForm.Muted);
-            _persoOnly.AddRange(new Control[] { _fan, _fanValue, _capped, _capText, _optimise, _state });
+            _effects = AddLabel("Si tu le baisses :", 9, false, 356, 252, 132, 20, SwitchForm.Muted);
+            _persoOnly.AddRange(new Control[] { _fan, _fanValue, _capped, _capText, _heat, _celsius, _price, _optimise, _state });
 
             AddRow(0, "Fréquence carte graph.", "Fréquence maximale de la carte graphique");
             AddRow(PowerLimit.GpuPower, "Puissance carte graph.", "Puissance maximale de la carte graphique");
@@ -199,6 +208,8 @@ namespace LenovoPowerSwitch
             var target = _target;
             target.FanLevel = _fan.Value;
             target.Capped = _capped.Checked;
+            target.LimitsHeat = _heat.Checked;
+            target.MaxCelsius = _celsius.Value;
             if (changed?.Range != null)
             {
                 var power = Plan();
@@ -254,7 +265,7 @@ namespace LenovoPowerSwitch
             foreach (var control in _persoOnly) control.Visible = Own;
             foreach (var button in _copies) button.Visible = Own;
             _effects.Visible = Own;
-            _copy.Bounds = Own ? Area(14, 200, 52, 20) : Area(14, 46, 474, 20);
+            _copy.Bounds = Own ? Area(14, 228, 52, 20) : Area(14, 46, 474, 20);
             SetText(_copy, Own ? "Copier" : Array.IndexOf(PowerModes.All, mode) < 0 ? "" : "Réglages d'usine. Pour les changer : mode Perso.");
             ShowTarget();
         }
@@ -265,6 +276,9 @@ namespace LenovoPowerSwitch
             _target = _target.Checked();
             _fan.Value = _target.FanLevel;
             _capped.Checked = _target.Capped;
+            _heat.Checked = _target.LimitsHeat;
+            _celsius.Value = _target.MaxCelsius;
+            SetText(_heat, "Pas plus de " + _celsius.Value + " °C");
             var plan = Shown();
             foreach (var row in _rows)
             {
@@ -272,7 +286,7 @@ namespace LenovoPowerSwitch
                 if (row.Range != null && plan.TryGetValue(row.Limit, out int value)) row.Slider.Value = value;
                 if (row.Limit == 0) row.Slider.Value = !Own || _target.GpuMhz == 0 ? row.Slider.Maximum : Math.Max(row.Slider.Minimum, Math.Min(row.Slider.Maximum, _target.GpuMhz / 15));
             }
-            _fan.Enabled = _capped.Enabled = !_learning;
+            _fan.Enabled = _capped.Enabled = _heat.Enabled = _celsius.Enabled = !_learning;
             foreach (var button in _copies) button.Enabled = !_learning;
             _showing = false;
             ShowTexts();
@@ -369,6 +383,7 @@ namespace LenovoPowerSwitch
             SetText(_capText, target.Cap == CapState.Locked ? "OK, bloqué dans le PC" : target.Cap == CapState.Refused ? "Refusé par le Legion, voir en bas"
                 : target.Cap == CapState.Lifted ? "Suspendu : le PC est trop chaud" : "");
             _capText.ForeColor = target.Cap > CapState.Locked ? Warning : SwitchForm.Muted;
+            SetText(_price, Price(target));
             _bar.Visible = target.Learning;
             _done.Width = (int)(_bar.Width * target.Progress);
             SetText(_state, State(target));
@@ -397,17 +412,27 @@ namespace LenovoPowerSwitch
             return card + processor == "" ? "Rien n'est ralenti pour le ventilateur." : "Ralenti pour le ventilateur : " + card + (card != "" && processor != "" ? ", " : "") + processor + ".";
         }
 
+        /// <summary>What the highest temperature costs, before any trial when enough is known.</summary>
+        private string Price(TargetStatus target)
+        {
+            // The slider has just moved, and the answer is not there yet.
+            if (target.Learning || target.Target.MaxCelsius != _celsius.Value || !(target.FreeFps is double free)) return "";
+            if (!(target.CoolFps is double cool)) return "Sans doute impossible";
+            double lost = Math.Round(free) - Math.Round(cool);
+            return lost <= 0 ? "Aucun FPS perdu" : (target.CoolTried ? "" : "Environ ") + Math.Round(cool) + " FPS au lieu de " + Math.Round(free);
+        }
+
         private string State(TargetStatus target)
         {
             if (target.WaitsForGame) return "Mets le jeu au premier plan, sur une scène fixe." + (target.Progress > 0 ? "\n" + Math.Round(100 * target.Progress) + " % appris" : "\nEnlève V-Sync et la limite de FPS. Compte 20 min environ.");
             if (target.Learning)
                 return target.Step + "\n" + Math.Round(100 * target.Progress) + " % appris, encore " + target.MinutesLeft + " min environ";
             if (target.Message != null) return target.Message;
-            string raised = target.Raised ? SwitchForm.Rpm(_ladder[target.Target.FanLevel - 1]) + " : impossible dans ce jeu. " : "";
-            if (target.Raised && !target.Exact) return raised + "Perso vise " + SwitchForm.Rpm(_ladder[target.Level - 1]) + ".\nClique sur Optimiser pour avoir le plus de FPS.";
+            string impossible = target.Impossible(_ladder);
+            if (impossible != "" && !target.Exact) return impossible + SwitchForm.Rpm(_ladder[target.Level - 1]) + (target.Most > 0 ? ", " + target.Most + " °C" : "") + ".\nClique sur Optimiser pour avoir le plus de FPS.";
             if (target.Result == null) return "Lance un jeu sur une scène fixe, puis clique sur Optimiser.\nLe programme cherche le plus de FPS pour ce ventilateur.";
-            if (!target.Exact) return "Pas encore optimisé pour ce ventilateur. Clique sur Optimiser.\nEn attendant : réglages d'un ventilateur plus lent.";
-            return target.Result.Fps == 0 ? "Réglages de ce jeu, modifiés à la main." : (target.Raised ? raised + "Le mieux : " : "Optimisé pour ce jeu : ") + Fps(target.Result.Fps) + " à " + SwitchForm.Rpm(target.Result.Rpm)
+            if (!target.Exact) return "Pas encore optimisé pour ces choix. Clique sur Optimiser.\nEn attendant, Perso ralentit le PC si besoin.";
+            return target.Result.Fps == 0 ? "Réglages de ce jeu, modifiés à la main." : (impossible != "" ? impossible : "Optimisé pour ce jeu : ") + Fps(target.Result.Fps) + " à " + SwitchForm.Rpm(target.Result.Rpm)
                 + "\nCarte graphique " + Math.Round(target.Result.Gpu) + " °C, processeur " + Math.Round(target.Result.Cpu) + " °C pendant la mesure";
         }
 

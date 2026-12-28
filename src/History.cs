@@ -12,14 +12,14 @@ namespace LenovoPowerSwitch
         /// <summary>When it was found, in UTC. It also identifies the entry.</summary>
         public DateTime Date;
         public string Game, Name = "";
-        /// <summary>The fan level that was held.</summary>
-        public int Level;
+        /// <summary>The fan level that was held, and the temperature asked for.</summary>
+        public Goal Goal;
         public HeldResult Result;
 
         public bool Same(string game, HeldResult result) => result != null && game == Game && result.GpuMhz == Result.GpuMhz && Math.Abs(result.Fps - Result.Fps) < 0.01
             && result.Power.Count == Result.Power.Count && result.Power.All(p => Result.Power.TryGetValue(p.Key, out int value) && value == p.Value);
 
-        public HistoryEntry Renamed(string name) => new HistoryEntry { Date = Date, Game = Game, Name = name, Level = Level, Result = Result };
+        public HistoryEntry Renamed(string name) => new HistoryEntry { Date = Date, Game = Game, Name = name, Goal = Goal, Result = Result };
     }
 
     /// <summary>Every result of "Optimiser", the latest first, kept in a text file.</summary>
@@ -65,7 +65,7 @@ namespace LenovoPowerSwitch
 
         private static string Line(HistoryEntry e) => string.Join(";", new[]
         {
-            e.Date.Ticks.ToString(CultureInfo.InvariantCulture), Uri.EscapeDataString(e.Game), Uri.EscapeDataString(e.Name), e.Level.ToString(CultureInfo.InvariantCulture),
+            e.Date.Ticks.ToString(CultureInfo.InvariantCulture), Uri.EscapeDataString(e.Game), Uri.EscapeDataString(e.Name), e.Goal.ToString(),
         }.Concat(e.Result.Fields()));
 
         /// <returns>Null for a damaged line.</returns>
@@ -77,7 +77,7 @@ namespace LenovoPowerSwitch
                 return new HistoryEntry
                 {
                     Date = new DateTime(long.Parse(parts[0], CultureInfo.InvariantCulture), DateTimeKind.Utc), Game = Uri.UnescapeDataString(parts[1]), Name = Uri.UnescapeDataString(parts[2]),
-                    Level = Math.Max(1, Math.Min(FanTable.Levels, int.Parse(parts[3]))), Result = HeldResult.Parse(parts, 4),
+                    Goal = Goal.Parse(parts[3]), Result = HeldResult.Parse(parts, 4),
                 };
             }
             catch (Exception ex) when (ex is FormatException || ex is IndexOutOfRangeException || ex is ArgumentException || ex is OverflowException) { return null; }

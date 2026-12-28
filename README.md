@@ -42,6 +42,10 @@ Si la vitesse choisie est impossible dans ce jeu, même au minimum, il cherche l
 
 Le résultat est enregistré pour ce jeu et ce ventilateur. Il revient tout seul quand le jeu est au premier plan. Avec un autre ventilateur, une nouvelle optimisation est plus courte. Pas assez de FPS ? Monte le ventilateur, ou baisse la qualité graphique et optimise de nouveau.
 
+### Température maximale
+
+Coche « Pas plus de 80 °C » et choisis la valeur, de 60 à 95 °C. Elle vaut pour le processeur et la carte graphique. À côté s'affiche ce qu'elle coûte en FPS : une estimation si le jeu a déjà été optimisé avec ce ventilateur, une mesure après « Optimiser ».
+
 ### Historique
 
 À droite de la fenêtre, chaque résultat d'« Optimiser » avec son jeu, sa date, ses FPS et la vitesse du ventilateur. Écris un nom, puis Entrée. « Remettre en marche » reprend ses réglages et son ventilateur dans ce jeu.

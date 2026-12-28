@@ -41,10 +41,25 @@ namespace LenovoPowerSwitch
         /// <summary>The fan level really held: faster than the one asked for when the game is too hot for it.</summary>
         public int Level;
         public bool Raised => Level > Target.FanLevel;
+        /// <summary>The temperature really held: higher than the one asked for when that one is impossible. 0 for no limit.</summary>
+        public int Most;
+        public bool HeatRaised => Most > Target.Most;
+        /// <summary>The FPS without a highest temperature and with the one of the slider, measured or expected; null when unknown.</summary>
+        public double? FreeFps, CoolFps;
+        /// <summary>CoolFps was measured.</summary>
+        public bool CoolTried;
         /// <summary>Everything is at its lowest, and it is still too hot for this fan speed.</summary>
         public bool CannotHold;
         public bool CardRefuses;
         public string Game;
+
+        /// <summary>The wishes that this game does not allow, for the start of a sentence; empty for none.</summary>
+        public string Impossible(int[] ladder)
+        {
+            string fan = Raised ? SwitchForm.Rpm(ladder[Target.FanLevel - 1]) : "", heat = HeatRaised ? Target.Most + " °C" : "";
+            return fan + heat == "" ? "" : fan + (fan != "" && heat != "" ? " et " : "") + heat + " : impossible dans ce jeu. Le mieux : ";
+        }
+
         public double Fps;
         /// <summary>What was learnt about the game; null when nothing.</summary>
         public GameProfile Profile;
@@ -99,7 +114,7 @@ namespace LenovoPowerSwitch
 
         // Heat
         private HeatGovernor _gpuHeat, _cpuHeat;
-        private int _margin, _tooFast, _raised, _cool;
+        private int _margin, _tooFast, _raised, _raisedHeat, _cool;
         private double? _mhz, _smoothFan;
         private int _reference; // frequency of the card when it was first slowed down
 
@@ -160,9 +175,9 @@ namespace LenovoPowerSwitch
             if (_ladder == null) throw new InvalidOperationException("Ce PC ne permet pas de régler son ventilateur.");
             _ranges = firmware.ReadPowerRanges();
             _curves = firmware.ReadFanCurves();
-            if (edited && _active && _profile?.For(_file.Target.FanLevel) != null)
+            if (edited && _active && _profile?.For(new Goal(_file.Target.FanLevel, _file.Target.Most)) != null)
             {
-                _profile.Results[Math.Max(target.FanLevel, _profile.Lowest)] = new HeldResult { Power = PowerPlan.For(target, _ranges), GpuMhz = target.GpuMhz };
+                _profile.Results[new Goal(Math.Max(target.FanLevel, _profile.Lowest), target.Most)] = new HeldResult { Power = PowerPlan.For(target, _ranges), GpuMhz = target.GpuMhz };
                 _profile.Save(_games);
                 edited = false;
             }
@@ -215,12 +230,12 @@ namespace LenovoPowerSwitch
             foreach (string path in Directory.GetFiles(_games, "*.txt"))
             {
                 string game = Path.GetFileNameWithoutExtension(path);
-                foreach (var pair in GameProfile.Load(_games, game)?.Results ?? new Dictionary<int, HeldResult>())
+                foreach (var pair in GameProfile.Load(_games, game)?.Results ?? new Dictionary<Goal, HeldResult>())
                 {
                     if (pair.Value.Fps == 0) continue; // changed by hand
-                    int level = pair.Key;
+                    int level = pair.Key.Level;
                     while (level < ladder.Length && pair.Value.Rpm > HeatLimits.TooFast(ladder, level)) level++; // the speed really held
-                    found.Add(new HistoryEntry { Date = File.GetLastWriteTimeUtc(path), Game = game, Level = level, Result = pair.Value });
+                    found.Add(new HistoryEntry { Date = File.GetLastWriteTimeUtc(path), Game = game, Goal = new Goal(level, pair.Key.Most), Result = pair.Value });
                 }
             }
             _history.Add(found.ToArray());
@@ -232,12 +247,14 @@ namespace LenovoPowerSwitch
             var entry = _history.Entries.FirstOrDefault(e => e.Date == date);
             if (entry == null || Learning) return;
             var profile = _profile?.Game == entry.Game ? _profile : GameProfile.Load(_games, entry.Game) ?? new GameProfile(entry.Game);
-            if (profile.Lowest > entry.Level) profile.Lowest = 0; // it was held that day
-            profile.Results[entry.Level] = entry.Result;
+            if (profile.Lowest > entry.Goal.Level) profile.Lowest = 0; // it was held that day
+            profile.Results[entry.Goal] = entry.Result;
             profile.Save(_games);
             var target = _file.Target;
-            target.FanLevel = entry.Level;
-            target.Capped &= entry.Level <= FanTable.CapLevel;
+            target.FanLevel = entry.Goal.Level;
+            target.Capped &= entry.Goal.Level <= FanTable.CapLevel;
+            target.LimitsHeat = entry.Goal.Most > 0;
+            if (target.LimitsHeat) target.MaxCelsius = entry.Goal.Most;
             _message = null;
             Start(firmware, target, false);
         }
@@ -247,7 +264,7 @@ namespace LenovoPowerSwitch
         {
             _gpuHeat = new HeatGovernor();
             _cpuHeat = new HeatGovernor();
-            _margin = _tooFast = _reference = _raised = _cool = 0;
+            _margin = _tooFast = _reference = _raised = _raisedHeat = _cool = 0;
             _smoothFan = null;
         }
 
@@ -486,7 +503,10 @@ namespace LenovoPowerSwitch
         /// <summary>The fan level to hold: the one asked for, or the slowest one that this game allows.</summary>
         private int Level => Math.Min(Highest, Math.Max(_file.Target.FanLevel, Math.Max(_raised, _profile?.Lowest ?? 0)));
 
-        private HeatLimits Limits => HeatLimits.For(_curves, Level);
+        /// <summary>The highest temperature to hold: the one asked for, or the lowest one that this game allows. 0 for no limit.</summary>
+        private int Most => _file.Target.Most == 0 ? 0 : Math.Max(_file.Target.Most, Math.Max(_raisedHeat, Exact?.Held ?? 0));
+
+        private HeatLimits Limits => HeatLimits.For(_curves, Level).AtMost(Most);
 
         private double TooFast => HeatLimits.TooFast(_ladder, Level);
 
@@ -513,11 +533,11 @@ namespace LenovoPowerSwitch
             }
             _cpuHeat.Add(status.Cpu.Value, limits.Cpu - _margin, CpuSteps);
             if ((_gpuHeat.Exhausted || _cpuHeat.Exhausted) && Raise(status)) return;
-            if (_raised == 0) return;
+            if (_raised == 0 && _raisedHeat == 0) return;
             // Cool enough for the speed asked for, without taking anything away.
-            var asked = HeatLimits.For(_curves, Math.Max(_file.Target.FanLevel, _profile?.Lowest ?? 0));
+            var asked = HeatLimits.For(_curves, Math.Max(_file.Target.FanLevel, _profile?.Lowest ?? 0)).AtMost(_file.Target.Most);
             _cool = _gpuHeat.Cut == 0 && _cpuHeat.Cut == 0 && status.Cpu < asked.Cpu - 3 && !(status.Gpu >= asked.Gpu - 3) ? _cool + 1 : 0;
-            if (_cool >= 120) _raised = _cool = 0;
+            if (_cool >= 120) _raised = _raisedHeat = _cool = 0;
         }
 
         /// <summary>
@@ -526,7 +546,16 @@ namespace LenovoPowerSwitch
         /// </summary>
         private bool Raise(Status status)
         {
-            int level = Level;
+            int level = Level, raised = _raised;
+            // Slow enough, only hotter than asked for: the fans stay slow, the temperature gives way.
+            if (Most > 0 && HeatLimits.For(_curves, level).Allow(status.Cpu.Value, status.Gpu ?? 0) && _smoothFan <= TooFast)
+            {
+                int heat = Math.Max(Most, Math.Max(status.Cpu.Value, status.Gpu ?? 0)) + 1;
+                Forget();
+                _raised = raised;
+                _raisedHeat = heat;
+                return true;
+            }
             if (level >= Highest) return false;
             for (level++; level < Highest; level++)
             {
@@ -557,7 +586,10 @@ namespace LenovoPowerSwitch
             public int GpuMhz;
         }
 
-        private HeldResult Result => _profile?.For(Level);
+        private HeldResult Result => _profile?.For(new Goal(Level, _file.Target.Most));
+
+        /// <summary>The result found for these very wishes, or null.</summary>
+        private HeldResult Exact => _profile != null && _profile.Results.TryGetValue(new Goal(Level, _file.Target.Most), out var result) ? result : null;
 
         /// <summary>Before anything is taken away for the heat.</summary>
         private Settings Current
@@ -649,9 +681,10 @@ namespace LenovoPowerSwitch
         {
             var profile = GameProfile.Load(_games, game);
             if (profile == null) return null;
-            foreach (int level in profile.Results.Keys.OrderBy(l => l).ToArray())
+            foreach (var goal in profile.Results.Keys.OrderBy(g => g.Level).ToArray())
             {
-                var result = profile.Results[level];
+                if (!profile.Results.TryGetValue(goal, out var result)) continue;
+                int level = goal.Level;
                 if (result.Fps == 0 || level >= _ladder.Length || result.Rpm <= HeatLimits.TooFast(_ladder, level)) continue;
                 int held = level + 1;
                 while (held < _ladder.Length && result.Rpm > HeatLimits.TooFast(_ladder, held)) held++;
@@ -672,7 +705,7 @@ namespace LenovoPowerSwitch
                 if (_seen < 5) return;
                 _student = _game.Name;
                 _profile = Known(_student) ?? new GameProfile(_student);
-                _optimizer = new Optimizer(_profile, _ranges, PowerPlan.For(_file.Target, _ranges), _curves, _ladder, _file.Target.FanLevel, Highest) { CardRefuses = _cardRefuses };
+                _optimizer = new Optimizer(_profile, _ranges, PowerPlan.For(_file.Target, _ranges), _curves, _ladder, _file.Target.FanLevel, Highest, _file.Target.Most) { CardRefuses = _cardRefuses };
                 return;
             }
             _waits = !playing || _game.Name != _student;
@@ -693,14 +726,15 @@ namespace LenovoPowerSwitch
             StopOptimising();
             _profile.Save(_games);
             var result = Result;
-            _history.Add(new HistoryEntry { Date = _now(), Game = _profile.Game, Level = Level, Result = result });
-            Finished = _message ?? _profile.Game + " : " + (Level > _file.Target.FanLevel ? SwitchForm.Rpm(_ladder[_file.Target.FanLevel - 1]) + " impossible. Le mieux : " : "") + Math.Round(result.Fps) + " FPS à " + SwitchForm.Rpm(result.Rpm) + ".";
+            _history.Add(new HistoryEntry { Date = _now(), Game = _profile.Game, Goal = new Goal(Level, _file.Target.Most), Result = result });
+            string impossible = Describe(new Status()).Impossible(_ladder);
+            Finished = _message ?? _profile.Game + (impossible == "" ? " : " : ". ") + impossible + Math.Round(result.Fps) + " FPS à " + SwitchForm.Rpm(result.Rpm) + (_file.Target.LimitsHeat ? ", " + Math.Round(Math.Max(result.Cpu, result.Gpu)) + " °C" : "") + ".";
         }
 
         public TargetStatus Describe(Status status)
         {
             if (!Active) return null;
-            var result = new TargetStatus { Target = _file.Target, Paused = _paused, Power = _power.Values.ToArray(), Message = _message, Level = Level };
+            var result = new TargetStatus { Target = _file.Target, Paused = _paused, Power = _power.Values.ToArray(), Message = _message, Level = Level, Most = Most };
             if (_paused) return result;
             var current = Current;
             result.Target.Power = current.Power;
@@ -725,8 +759,39 @@ namespace LenovoPowerSwitch
             if (_profile == null) return result;
             result.Profile = _profile;
             result.Result = Result;
-            result.Exact = _profile.Results.ContainsKey(Level);
+            result.Exact = Exact != null;
+            Price(result);
             return result;
+        }
+
+        private GameProfile _pricedProfile;
+        private HeldResult _pricedFrom;
+        private Goal _pricedGoal;
+        private double? _free, _coolFps;
+        private bool _coolTried;
+
+        /// <summary>What the highest temperature costs. Only computed again when something has changed.</summary>
+        private void Price(TargetStatus status)
+        {
+            int level = Level, celsius = _file.Target.MaxCelsius;
+            var goal = new Goal(level, celsius);
+            _profile.Results.TryGetValue(new Goal(level, 0), out var free);
+            _profile.Results.TryGetValue(goal, out var cool);
+            var from = free?.Fps > 0 ? free : cool?.Fps > 0 ? cool : _profile.Results.Where(p => p.Key.Level == level && p.Value.Fps > 0).Select(p => p.Value).FirstOrDefault();
+            if (_pricedProfile != _profile || _pricedFrom != from || !_pricedGoal.Equals(goal))
+            {
+                _pricedProfile = _profile;
+                _pricedFrom = from;
+                _pricedGoal = goal;
+                _coolTried = cool?.Fps > 0;
+                var limits = HeatLimits.For(_curves, level);
+                _free = from == null ? null : from == free ? free.Fps : Optimizer.Estimate(_profile, _ranges, from, limits);
+                _coolFps = from == null ? null : _coolTried ? cool.Fps : from.Cpu <= celsius + 0.5 && from.Gpu <= celsius + 0.5 ? from.Fps : Optimizer.Estimate(_profile, _ranges, from, limits.AtMost(celsius));
+                if (_coolFps > _free) _free = _coolTried ? _coolFps : _free;
+            }
+            status.FreeFps = _free;
+            status.CoolFps = _coolFps;
+            status.CoolTried = _coolTried;
         }
 
         private int Less(Settings settings, PowerLimit limit) =>
