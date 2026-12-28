@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.8.0] - 2026-12-28
+
+- Historique : l'étoile met une optimisation en favori. Elle reste en haut de la liste, avec un cadre doré.
+- Historique : la croix supprime une optimisation, après un second clic de confirmation. Le réglage en cours ne change pas.
+
 ## [1.7.0] - 2026-12-28
 
 - Température maximale en option, à cocher dans Perso : ni le processeur ni la carte graphique ne doivent la dépasser. « Optimiser » cherche alors le plus de FPS avec ce ventilateur et cette température.

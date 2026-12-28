@@ -376,6 +376,30 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
+        public void Favourites_come_first_and_results_can_be_removed()
+        {
+            string path = Path.Combine(Folder, "historique.txt");
+            var result = new HeldResult { Fps = 50, Rpm = 3700, Power = PowerPlan.Factory(PowerMode.Eco, SimulatedLegion.Ranges) };
+            var dates = Enumerable.Range(1, 4).Select(day => new DateTime(2026, 12, day, 0, 0, 0, DateTimeKind.Utc)).ToArray();
+            Results.Add(dates.Select(d => new HistoryEntry { Date = d, Game = Witcher, Goal = new Goal(8, 80), Result = result }).ToArray());
+            int[] Days() => new History(path).Entries.Select(e => e.Date.Day).ToArray(); // as read again
+            Assert.Equal(new[] { 4, 3, 2, 1 }, Days());
+            Results.Rename(dates[1], "nuit");
+            Results.Favour(dates[1], true);
+            Results.Favour(dates[0], true);
+            Assert.Equal(new[] { 2, 1, 4, 3 }, Days());
+            Assert.Equal(("nuit", true), (Results.Entries[0].Name, Results.Entries[0].Favourite));
+            Results.Rename(dates[1], "jour");
+            Assert.True(new History(path).Entries[0].Favourite);
+            Results.Favour(dates[1], false);
+            Results.Remove(dates[3]);
+            Assert.Equal(new[] { 1, 3, 2 }, Days());
+            foreach (var date in dates) Results.Remove(date);
+            Assert.Empty(Days());
+            Assert.False(new History(path).IsNew); // the results of the earlier versions must not come back
+        }
+
+        [Fact]
         public void The_history_starts_with_the_results_of_the_earlier_versions()
         {
             Learn(8);

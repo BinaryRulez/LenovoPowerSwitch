@@ -1,19 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
 namespace LenovoPowerSwitch
 {
-    /// <summary>At the far right of the window: every result of "Optimiser", which can be named and used again.</summary>
+    /// <summary>At the far right of the window: every result of "Optimiser", which can be named, used again, kept at the top or removed.</summary>
     internal sealed class HistoryPanel : Panel
     {
         private const int CardHeight = 112, Gap = 8;
 
+        private static readonly Color Gold = Color.FromArgb(235, 180, 60), Danger = Color.FromArgb(190, 50, 50);
+
         private sealed class Card
         {
             public DateTime Date;
+            public bool Favourite;
             public Button Use;
         }
 
@@ -27,7 +31,7 @@ namespace LenovoPowerSwitch
         private DateTime _askedAt;
 
         public event Action<DateTime> UseRequested;
-        public event Action<DateTime, string> Renamed;
+        public event Action<Action<History>> Changed;
 
         public HistoryPanel(float scale, Size size)
         {
@@ -56,7 +60,7 @@ namespace LenovoPowerSwitch
         {
             var entries = status.History;
             // The names are not read again: this panel is the only one that changes them, and one may be being typed.
-            if (!entries.Select(e => e.Date).SequenceEqual(_cards.Select(c => c.Date))) Fill(entries, status.FanLadder);
+            if (!entries.Select(e => (e.Date, e.Favourite)).SequenceEqual(_cards.Select(c => (c.Date, c.Favourite)))) Fill(entries, status.FanLadder);
             _empty.Visible = entries.Length == 0;
             if ((DateTime.UtcNow - _askedAt).TotalSeconds > 3) _asked = null;
             var target = status.Target;
@@ -77,6 +81,7 @@ namespace LenovoPowerSwitch
 
         private void Fill(HistoryEntry[] entries, int[] ladder)
         {
+            int scrolled = -_list.AutoScrollPosition.Y;
             _list.SuspendLayout();
             foreach (Control old in _list.Controls.Cast<Control>().ToArray()) old.Dispose();
             _cards.Clear();
@@ -86,6 +91,8 @@ namespace LenovoPowerSwitch
             {
                 var date = entry.Date;
                 var card = new Panel { BackColor = SwitchForm.CardHover, Bounds = new Rectangle(0, _cards.Count * Px(CardHeight + Gap), width, Px(CardHeight)) };
+                if (entry.Favourite)
+                    card.Paint += (s, e) => { using (var pen = new Pen(Gold, 2 * Px(2))) e.Graphics.DrawRectangle(pen, 0, 0, card.Width, card.Height); }; // half of it is outside
                 int right = Px(92), left = width - right - Px(20);
                 var name = new TextBox
                 {
@@ -101,7 +108,8 @@ namespace LenovoPowerSwitch
                 {
                     if (name.Text.Trim() == saved) return;
                     saved = name.Text.Trim();
-                    Renamed?.Invoke(date, saved);
+                    string text = saved;
+                    Changed?.Invoke(history => history.Rename(date, text));
                 }
                 name.Leave += (s, e) =>
                 {
@@ -122,9 +130,14 @@ namespace LenovoPowerSwitch
                 AddLabel(card, SwitchForm.Rpm(ladder[entry.Goal.Level - 1]), _normal, Color.White, new Rectangle(width - right - Px(8), Px(36), right, Px(20)), ContentAlignment.TopRight);
                 AddLabel(card, "CPU " + Math.Round(entry.Result.Cpu) + " °C, GPU " + Math.Round(entry.Result.Gpu) + " °C", _normal, SwitchForm.Muted, new Rectangle(Px(8), Px(56), left, Px(20)), ContentAlignment.TopLeft);
                 if (entry.Goal.Most > 0) AddLabel(card, "max " + entry.Goal.Most + " °C", _normal, Color.White, new Rectangle(width - right - Px(8), Px(56), right, Px(20)), ContentAlignment.TopRight);
-                var use = new Button { FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Font = _normal, Bounds = new Rectangle(Px(8), Px(80), width - Px(16), Px(25)) };
-                use.FlatAppearance.BorderSize = 0;
-                _help.SetToolTip(use, "Reprend ces réglages, ce ventilateur et cette température dans " + game);
+                int small = Px(32), across = width - Px(16) - 2 * (small + Px(6));
+                var use = AddButton(card, "", null, "Reprend ces réglages, ce ventilateur et cette température dans " + game, Px(8), across, _normal);
+                bool favourite = entry.Favourite;
+                var star = AddButton(card, "", "Favori", favourite ? "Enlever des favoris" : "Mettre en favori : reste en haut de la liste", use.Right + Px(6), small, _normal);
+                star.Paint += (s, e) => DrawStar(e.Graphics, star.ClientSize, favourite);
+                star.Click += (s, e) => Changed?.Invoke(history => history.Favour(date, !favourite));
+                var remove = AddButton(card, "", "Supprimer", "Supprimer de l'historique. Le réglage en cours ne change pas.", star.Right + Px(6), small, _normal);
+                ConfirmRemoval(remove, star, use, date);
                 use.Click += (s, e) =>
                 {
                     _asked = date;
@@ -132,11 +145,69 @@ namespace LenovoPowerSwitch
                     foreach (var other in _cards) ShowUse(other.Use, other.Date == date, true);
                     UseRequested?.Invoke(date);
                 };
-                card.Controls.Add(use);
                 _list.Controls.Add(card);
-                _cards.Add(new Card { Date = date, Use = use });
+                _cards.Add(new Card { Date = date, Favourite = favourite, Use = use });
             }
             _list.ResumeLayout();
+            _list.AutoScrollPosition = new Point(0, scrolled);
+        }
+
+        private Button AddButton(Panel card, string text, string name, string help, int x, int width, Font font)
+        {
+            var button = new Button { Text = text, AccessibleName = name, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = TargetPanel.Neutral, Font = font, Bounds = new Rectangle(x, Px(80), width, Px(25)) };
+            button.FlatAppearance.BorderSize = 0;
+            _help.SetToolTip(button, help);
+            card.Controls.Add(button);
+            return button;
+        }
+
+        private void DrawStar(Graphics g, Size size, bool full)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var points = Enumerable.Range(0, 10).Select(i =>
+            {
+                double angle = i * Math.PI / 5, radius = Px(8) * (i % 2 == 0 ? 1 : 0.42);
+                return new PointF((float)(size.Width / 2.0 + radius * Math.Sin(angle)), (float)(size.Height / 2.0 + Px(1) - radius * Math.Cos(angle)));
+            }).ToArray();
+            if (full) using (var brush = new SolidBrush(Gold)) g.FillPolygon(brush, points);
+            else using (var pen = new Pen(Color.White, 1.3f * _scale)) g.DrawPolygon(pen, points);
+        }
+
+        private void DrawCross(Graphics g, Size size)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float x = size.Width / 2f, y = size.Height / 2f, arm = 4.5f * _scale;
+            using (var pen = new Pen(Color.White, 1.6f * _scale))
+            {
+                g.DrawLine(pen, x - arm, y - arm, x + arm, y + arm);
+                g.DrawLine(pen, x - arm, y + arm, x + arm, y - arm);
+            }
+        }
+
+        /// <summary>A second click is needed within a few seconds: a removed result cannot come back.</summary>
+        private void ConfirmRemoval(Button button, Button star, Button use, DateTime date)
+        {
+            var timer = new Timer { Interval = 4000 };
+            Rectangle small = button.Bounds;
+            bool sure = false;
+            void Ask(bool ask)
+            {
+                sure = ask;
+                star.Visible = use.Visible = !ask;
+                button.Bounds = ask ? new Rectangle(use.Left, use.Top, small.Right - use.Left, small.Height) : small;
+                button.Text = ask ? "Supprimer ? Clique encore pour confirmer" : "";
+                button.BackColor = ask ? Danger : TargetPanel.Neutral;
+                timer.Enabled = ask;
+            }
+            timer.Tick += (s, e) => Ask(false);
+            button.Leave += (s, e) => { if (sure) Ask(false); };
+            button.Disposed += (s, e) => timer.Dispose();
+            button.Paint += (s, e) => { if (!sure) DrawCross(e.Graphics, button.ClientSize); };
+            button.Click += (s, e) =>
+            {
+                if (sure) Changed?.Invoke(history => history.Remove(date));
+                Ask(!sure);
+            };
         }
 
         private static void AddLabel(Panel card, string text, Font font, Color color, Rectangle bounds, ContentAlignment align) =>

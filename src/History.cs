@@ -15,14 +15,16 @@ namespace LenovoPowerSwitch
         /// <summary>The fan level that was held, and the temperature asked for.</summary>
         public Goal Goal;
         public HeldResult Result;
+        /// <summary>Kept at the top.</summary>
+        public bool Favourite;
 
         public bool Same(string game, HeldResult result) => result != null && game == Game && result.GpuMhz == Result.GpuMhz && Math.Abs(result.Fps - Result.Fps) < 0.01
             && result.Power.Count == Result.Power.Count && result.Power.All(p => Result.Power.TryGetValue(p.Key, out int value) && value == p.Value);
 
-        public HistoryEntry Renamed(string name) => new HistoryEntry { Date = Date, Game = Game, Name = name, Goal = Goal, Result = Result };
+        public HistoryEntry With(string name, bool favourite) => new HistoryEntry { Date = Date, Game = Game, Name = name, Goal = Goal, Result = Result, Favourite = favourite };
     }
 
-    /// <summary>Every result of "Optimiser", the latest first, kept in a text file.</summary>
+    /// <summary>Every result of "Optimiser", the favourites first, then the latest, kept in a text file.</summary>
     internal sealed class History
     {
         private readonly string _path;
@@ -40,7 +42,7 @@ namespace LenovoPowerSwitch
             if (!IsNew) Entries = Sorted(File.ReadAllLines(path).Select(Parse).Where(e => e != null));
         }
 
-        private static HistoryEntry[] Sorted(IEnumerable<HistoryEntry> entries) => entries.OrderByDescending(e => e.Date).ToArray();
+        private static HistoryEntry[] Sorted(IEnumerable<HistoryEntry> entries) => entries.OrderByDescending(e => e.Favourite).ThenByDescending(e => e.Date).ToArray();
 
         public void Add(params HistoryEntry[] entries)
         {
@@ -53,7 +55,12 @@ namespace LenovoPowerSwitch
             Change(Sorted(all));
         }
 
-        public void Rename(DateTime date, string name) => Change(Entries.Select(e => e.Date == date ? e.Renamed(name.Trim()) : e).ToArray());
+        public void Rename(DateTime date, string name) => Change(Entries.Select(e => e.Date == date ? e.With(name.Trim(), e.Favourite) : e).ToArray());
+
+        public void Favour(DateTime date, bool favourite) => Change(Sorted(Entries.Select(e => e.Date == date ? e.With(e.Name, favourite) : e)));
+
+        /// <summary>The settings in use for the game do not change.</summary>
+        public void Remove(DateTime date) => Change(Entries.Where(e => e.Date != date).ToArray());
 
         private void Change(HistoryEntry[] entries)
         {
@@ -65,7 +72,7 @@ namespace LenovoPowerSwitch
 
         private static string Line(HistoryEntry e) => string.Join(";", new[]
         {
-            e.Date.Ticks.ToString(CultureInfo.InvariantCulture), Uri.EscapeDataString(e.Game), Uri.EscapeDataString(e.Name), e.Goal.ToString(),
+            e.Date.Ticks.ToString(CultureInfo.InvariantCulture) + (e.Favourite ? "*" : ""), Uri.EscapeDataString(e.Game), Uri.EscapeDataString(e.Name), e.Goal.ToString(),
         }.Concat(e.Result.Fields()));
 
         /// <returns>Null for a damaged line.</returns>
@@ -76,8 +83,8 @@ namespace LenovoPowerSwitch
             {
                 return new HistoryEntry
                 {
-                    Date = new DateTime(long.Parse(parts[0], CultureInfo.InvariantCulture), DateTimeKind.Utc), Game = Uri.UnescapeDataString(parts[1]), Name = Uri.UnescapeDataString(parts[2]),
-                    Goal = Goal.Parse(parts[3]), Result = HeldResult.Parse(parts, 4),
+                    Date = new DateTime(long.Parse(parts[0].TrimEnd('*'), CultureInfo.InvariantCulture), DateTimeKind.Utc), Game = Uri.UnescapeDataString(parts[1]), Name = Uri.UnescapeDataString(parts[2]),
+                    Goal = Goal.Parse(parts[3]), Result = HeldResult.Parse(parts, 4), Favourite = parts[0].EndsWith("*"),
                 };
             }
             catch (Exception ex) when (ex is FormatException || ex is IndexOutOfRangeException || ex is ArgumentException || ex is OverflowException) { return null; }
