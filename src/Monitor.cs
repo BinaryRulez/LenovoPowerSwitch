@@ -24,6 +24,8 @@ namespace LenovoPowerSwitch
         public TargetStatus Target;
         /// <summary>The results of "Optimiser", the favourites first, then the latest.</summary>
         public HistoryEntry[] History = new HistoryEntry[0];
+        /// <summary>The games being played, as far as they are known.</summary>
+        public string[] Running = new string[0];
         /// <summary>For the user. Unknown when another program uses the custom mode.</summary>
         public PowerMode ShownMode => Mode != PowerMode.Custom ? Mode : Target != null && !Target.Paused ? PowerMode.Custom : PowerMode.Unknown;
         public string ModeName => Mode == PowerMode.Custom && ShownMode != PowerMode.Custom ? "Personnalisé ailleurs" : ShownMode.Name();
@@ -60,11 +62,21 @@ namespace LenovoPowerSwitch
         public Monitor()
         {
             Target = _file.Target;
+            OnlyRunning = _file.OnlyRunning;
             _thread = new Thread(Run) { IsBackground = true, Name = "Firmware" };
         }
 
         /// <summary>The last settings used in "Perso".</summary>
         public Target Target { get; }
+
+        /// <summary>As saved: the history only shows the game being played.</summary>
+        public bool OnlyRunning { get; }
+
+        public void ShowOnlyRunning(bool only) => Change(_ =>
+        {
+            _file.OnlyRunning = only;
+            _file.Save();
+        });
 
         public void Start() => _thread.Start();
 
@@ -160,6 +172,9 @@ namespace LenovoPowerSwitch
                 meter.Rest();
                 var history = new History(Path.Combine(Installer.Folder, "historique.txt"));
                 var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), history, clock, meter, games, NoteUse, () => DateTime.UtcNow);
+                string lastGame = null;
+                var running = new string[0];
+                var looked = DateTime.MinValue;
                 while (!_stop)
                 {
                     var status = new Status { PluggedIn = PluggedIn, GpuHighestMhz = highest };
@@ -234,6 +249,13 @@ namespace LenovoPowerSwitch
                         }
                     }
                     status.History = history.Entries;
+                    if (status.Target?.Game != null && status.Target.Fps >= 5) lastGame = status.Target.Game;
+                    if ((DateTime.UtcNow - looked).TotalSeconds > 4)
+                    {
+                        looked = DateTime.UtcNow;
+                        Quietly(() => running = history.Running(lastGame, games.IsOpen));
+                    }
+                    status.Running = running;
                     Post(() => Updated?.Invoke(status));
                     _wake.WaitOne(control.Active ? TargetPeriodMs : PeriodMs);
                 }

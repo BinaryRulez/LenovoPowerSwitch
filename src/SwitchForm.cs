@@ -107,11 +107,15 @@ namespace LenovoPowerSwitch
         public event Action<DateTime> ReuseRequested;
         /// <summary>A name, a favourite or a removal in the history.</summary>
         public event Action<Action<History>> HistoryChanged;
+        /// <summary>The history must only show the game being played, or all of them.</summary>
+        public event Action<bool> OnlyRunningChanged;
 
         /// <summary>The settings of "Perso" shown in the panel.</summary>
         public Target Target => _panel.Target;
 
         public void SetTarget(Target target) => _panel.SetTarget(target);
+
+        public void SetOnlyRunning(bool only) => _history.SetOnlyRunning(only);
 
         public SwitchForm(float scale)
         {
@@ -150,6 +154,7 @@ namespace LenovoPowerSwitch
             Controls.Add(_panel);
             _history = new HistoryPanel(scale, new Size(Px(HistoryWidth), Px(PanelHeight))) { Location = new Point(Px(360 + PanelWidth + 12), Px(12)), Visible = false };
             _history.UseRequested += date => ReuseRequested?.Invoke(date);
+            _history.OnlyRunningChanged += only => OnlyRunningChanged?.Invoke(only);
             _history.Changed += change => HistoryChanged?.Invoke(change);
             Controls.Add(_history);
         }

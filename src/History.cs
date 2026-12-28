@@ -42,6 +42,13 @@ namespace LenovoPowerSwitch
             if (!IsNew) Entries = Sorted(File.ReadAllLines(path).Select(Parse).Where(e => e != null));
         }
 
+        /// <summary>The game being played: the last one seen in front while it is open, otherwise the ones of the history that are open.</summary>
+        public string[] Running(string lastSeen, Func<string, bool> isOpen) =>
+            lastSeen != null && isOpen(lastSeen) ? new[] { lastSeen } : Entries.Select(e => e.Game).Distinct().Where(isOpen).ToArray();
+
+        /// <param name="running">Only these games; everything is shown when there is none.</param>
+        public static HistoryEntry[] Only(HistoryEntry[] entries, string[] running) => running.Length == 0 ? entries : entries.Where(e => running.Contains(e.Game)).ToArray();
+
         private static HistoryEntry[] Sorted(IEnumerable<HistoryEntry> entries) => entries.OrderByDescending(e => e.Favourite).ThenByDescending(e => e.Date).ToArray();
 
         public void Add(params HistoryEntry[] entries)

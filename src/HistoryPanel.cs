@@ -24,6 +24,8 @@ namespace LenovoPowerSwitch
         private readonly float _scale;
         private readonly Font _title, _strong, _normal;
         private readonly Label _empty;
+        private readonly CheckBox _only;
+        private Status _status;
         private readonly Panel _list;
         private readonly ToolTip _help = new ToolTip { AutoPopDelay = 15000 };
         private readonly List<Card> _cards = new List<Card>();
@@ -32,6 +34,7 @@ namespace LenovoPowerSwitch
 
         public event Action<DateTime> UseRequested;
         public event Action<Action<History>> Changed;
+        public event Action<bool> OnlyRunningChanged;
 
         public HistoryPanel(float scale, Size size)
         {
@@ -41,10 +44,18 @@ namespace LenovoPowerSwitch
             _title = NewFont("Segoe UI Semibold", 12.5f);
             _strong = NewFont("Segoe UI Semibold", 10);
             _normal = NewFont("Segoe UI", 9);
-            Controls.Add(new Label { Text = "Historique", Font = _title, ForeColor = Color.White, Bounds = new Rectangle(Px(14), Px(9), Width - Px(28), Px(26)) });
+            Controls.Add(new Label { Text = "Historique", Font = _title, ForeColor = Color.White, Bounds = new Rectangle(Px(14), Px(9), Px(106), Px(26)) });
+            _only = new CheckBox { Text = "Seulement le jeu en cours", Font = _normal, ForeColor = Color.White, UseMnemonic = false, Bounds = new Rectangle(Px(124), Px(12), Width - Px(130), Px(22)) };
+            _help.SetToolTip(_only, "Masque les optimisations des autres jeux. Sans jeu ouvert, tout s'affiche.");
+            _only.CheckedChanged += (s, e) =>
+            {
+                OnlyRunningChanged?.Invoke(_only.Checked);
+                if (_status != null) ShowStatus(_status);
+            };
+            Controls.Add(_only);
             _empty = new Label
             {
-                Text = "Rien pour l'instant.\nChaque résultat d'« Optimiser » arrivera ici.", Font = _normal, ForeColor = SwitchForm.Muted,
+                Font = _normal, ForeColor = SwitchForm.Muted,
                 Bounds = new Rectangle(Px(14), Px(46), Width - Px(28), Px(60)),
             };
             Controls.Add(_empty);
@@ -56,12 +67,16 @@ namespace LenovoPowerSwitch
 
         private Font NewFont(string family, float points) => new Font(family, points * _scale * 96 / 72, GraphicsUnit.Pixel);
 
+        public void SetOnlyRunning(bool only) => _only.Checked = only;
+
         public void ShowStatus(Status status)
         {
-            var entries = status.History;
+            _status = status;
+            var entries = _only.Checked ? History.Only(status.History, status.Running) : status.History;
             // The names are not read again: this panel is the only one that changes them, and one may be being typed.
             if (!entries.Select(e => (e.Date, e.Favourite)).SequenceEqual(_cards.Select(c => (c.Date, c.Favourite)))) Fill(entries, status.FanLadder);
             _empty.Visible = entries.Length == 0;
+            _empty.Text = status.History.Length == 0 ? "Rien pour l'instant.\nChaque résultat d'« Optimiser » arrivera ici." : "Rien pour ce jeu. Les autres jeux sont masqués.";
             if ((DateTime.UtcNow - _askedAt).TotalSeconds > 3) _asked = null;
             var target = status.Target;
             for (int i = 0; i < entries.Length; i++)
