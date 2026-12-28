@@ -10,6 +10,8 @@ namespace LenovoPowerSwitch
         int? ReadWatts();
         /// <summary>Frequency of the graphics card, in MHz; null when unknown.</summary>
         int? ReadMhz();
+        /// <summary>The highest frequency that the card can reach, in MHz; null when unknown.</summary>
+        int? ReadHighestMhz();
         /// <param name="mhz">The highest frequency allowed; 0 = no limit.</param>
         /// <returns>False when the driver refuses.</returns>
         bool LimitMhz(int mhz);
@@ -34,6 +36,8 @@ namespace LenovoPowerSwitch
         public int? ReadWatts() => Open() && Call(() => nvmlDeviceGetPowerUsage(_card, out _value) == 0) && _value < 400000 ? (int)Math.Round(_value / 1000.0) : (int?)null;
 
         public int? ReadMhz() => Open() && Call(() => nvmlDeviceGetClockInfo(_card, 0, out _value) == 0) && _value > 0 && _value < 5000 ? (int)_value : (int?)null;
+
+        public int? ReadHighestMhz() => Open() && Call(() => nvmlDeviceGetMaxClockInfo(_card, 0, out _value) == 0) && _value > 0 && _value < 5000 ? (int)_value : (int?)null;
 
         private uint _value;
 
@@ -103,6 +107,9 @@ namespace LenovoPowerSwitch
 
         [DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int nvmlDeviceGetClockInfo(IntPtr card, int type, out uint mhz);
+
+        [DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int nvmlDeviceGetMaxClockInfo(IntPtr card, int type, out uint mhz);
 
         [DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int nvmlDeviceSetGpuLockedClocks(IntPtr card, uint lowest, uint highest);

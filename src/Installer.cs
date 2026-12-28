@@ -29,6 +29,9 @@ namespace LenovoPowerSwitch
         /// <summary>Exists while the graphics card has a frequency limit set by the program.</summary>
         public static readonly string CardLimit = Path.Combine(Folder, "graphics-limit.txt");
 
+        /// <summary>Exists while "Perso" is in use, with the mode to put back.</summary>
+        public static readonly string InUse = Path.Combine(Folder, "perso-in-use.txt");
+
         public static readonly string InstalledExe = Path.Combine(Folder, Name + ".exe");
         public static readonly string CurrentExe = Assembly.GetExecutingAssembly().Location;
 

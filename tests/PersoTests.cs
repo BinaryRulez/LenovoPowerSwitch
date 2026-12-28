@@ -7,38 +7,56 @@ using Xunit.Abstractions;
 
 namespace LenovoPowerSwitch.Tests
 {
-    /// <summary>The "Perso" mode: its own power limits, and a graphics card that follows the fans.</summary>
-    public sealed class PersoTests : IDisposable
+    public abstract class PersoBase : IDisposable
     {
-        private readonly string _path = Path.GetTempFileName();
-        private readonly SimulatedLegion _pc = new SimulatedLegion { Mode = PowerMode.Balanced, Load = 35 };
-        private readonly ITestOutputHelper _output;
-        private TargetControl _control;
+        private protected const string Witcher = "witcher3.exe";
+        private protected readonly string Folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        private protected readonly SimulatedLegion Pc = new SimulatedLegion();
+        private protected readonly ITestOutputHelper Output;
+        private protected TargetControl Control;
+        private protected PowerMode? InUse;
+        private protected string End;
 
-        public PersoTests(ITestOutputHelper output)
+        protected PersoBase(ITestOutputHelper output)
         {
-            _output = output;
-            _control = NewControl();
+            Output = output;
+            Directory.CreateDirectory(Folder);
+            Control = NewControl();
         }
 
-        public void Dispose() => File.Delete(_path);
+        public void Dispose() => Directory.Delete(Folder, true);
 
-        private TargetControl NewControl() => new TargetControl(new TargetFile(_path), _pc, _pc, _pc, 3600, () => _pc.Now);
+        private protected string Games => Path.Combine(Folder, "Jeux");
+        private protected string FilePath => Path.Combine(Folder, "target.txt");
+        private protected TargetState Saved => new TargetFile(FilePath).State;
+        private protected TargetControl NewControl() => new TargetControl(new TargetFile(FilePath), Games, Pc, Pc, Pc, mode => InUse = mode, () => Pc.Now);
+        private protected TargetStatus Now => Control.Describe(new Status());
 
-        private static Target Perso(int fan, PowerMode copied = PowerMode.Balanced, params (PowerLimit, int)[] power) => new Target
+        private protected static Target Perso(int fan, PowerMode copied = PowerMode.Balanced, bool capped = false, int mhz = 0, params (PowerLimit, int)[] power) =>
+            new Target { Copied = copied, FanLevel = fan, Capped = capped, GpuMhz = mhz, Power = power.ToDictionary(p => p.Item1, p => p.Item2) };
+
+        private protected void Run(int seconds, Action each = null, bool pluggedIn = true)
         {
-            Mode = PowerMode.Custom, Copied = copied, FanLevel = fan, Celsius = 90, Power = power.ToDictionary(p => p.Item1, p => p.Item2),
-        };
-
-        private void Run(int seconds, Action<TargetStatus> each = null)
-        {
-            for (int i = 0; i < seconds; i++)
+            for (int i = 0; i < seconds && Control.Active; i++)
             {
-                var status = _pc.Second();
-                Assert.Null(_control.Step(_pc, status, true));
-                each?.Invoke(_control.Describe(status));
+                End = Control.Step(Pc, Pc.Second(), pluggedIn) ?? End;
+                each?.Invoke();
             }
         }
+
+        private protected void AssertFactory(PowerMode mode)
+        {
+            Assert.Equal(mode, Pc.Mode);
+            Assert.Equal(0, Pc.CardLimit);
+            Assert.False(Control.Active);
+            Assert.Null(InUse);
+            Assert.Equal(TargetState.Off, Saved);
+        }
+    }
+
+    public sealed class PersoTests : PersoBase
+    {
+        public PersoTests(ITestOutputHelper output) : base(output) { }
 
         [Theory]
         [InlineData("Eco", 55, 35, 10)]
@@ -46,22 +64,19 @@ namespace LenovoPowerSwitch.Tests
         [InlineData("Performance", 120, 55, 20)]
         public void Copies_a_mode(string name, int gpu, int cpuInGame, int dynamicBoost)
         {
-            _control.Start(_pc, Perso(5, (PowerMode)Enum.Parse(typeof(PowerMode), name)));
-            Assert.Equal(PowerMode.Custom, _pc.Mode);
-            Assert.Equal(gpu, _pc.Limits[PowerLimit.GpuPower]);
-            Assert.Equal(cpuInGame, _pc.Limits[PowerLimit.CpuInGame]);
-            Assert.Equal(dynamicBoost, _pc.Limits[PowerLimit.GpuDynamicBoost]);
+            Control.Start(Pc, Perso(8, (PowerMode)Enum.Parse(typeof(PowerMode), name)));
+            Assert.Equal(PowerMode.Custom, Pc.Mode);
+            Assert.Equal((gpu, cpuInGame, dynamicBoost), (Pc.Limits[PowerLimit.GpuPower], Pc.Limits[PowerLimit.CpuInGame], Pc.Limits[PowerLimit.GpuDynamicBoost]));
+            Assert.Equal(name, InUse.ToString());
         }
 
         [Fact]
         public void Only_sends_values_that_the_firmware_allows()
         {
-            _control.Start(_pc, Perso(5, PowerMode.Eco, (PowerLimit.GpuPower, 500), (PowerLimit.GpuTemperature, 20), (PowerLimit.CpuSustained, 85), (PowerLimit.CpuBoost, 60)));
-            Assert.Equal(135, _pc.Limits[PowerLimit.GpuPower]);
-            Assert.Equal(75, _pc.Limits[PowerLimit.GpuTemperature]);
-            Assert.Equal(85, _pc.Limits[PowerLimit.CpuBoost]); // never below the sustained power
-            Assert.Equal(85, _pc.Limits[PowerLimit.CpuPeak]);
-            Assert.DoesNotContain(_pc.Written, w => w.Key == PowerLimit.WholeChip);
+            Control.Start(Pc, Perso(5, PowerMode.Eco, false, 100, (PowerLimit.GpuPower, 500), (PowerLimit.GpuTemperature, 20), (PowerLimit.CpuSustained, 85), (PowerLimit.CpuBoost, 60)));
+            Assert.Equal((135, 75), (Pc.Limits[PowerLimit.GpuPower], Pc.Limits[PowerLimit.GpuTemperature]));
+            Assert.Equal((85, 85), (Pc.Limits[PowerLimit.CpuBoost], Pc.Limits[PowerLimit.CpuPeak])); // never below the sustained power
+            Assert.Equal(900, Pc.CardLimit);
         }
 
         /// <summary>Reported by a user: ECO copied, then set to the values of balanced, was slower than balanced.</summary>
@@ -70,10 +85,10 @@ namespace LenovoPowerSwitch.Tests
         {
             foreach (var wanted in PowerModes.All)
             {
-                var factory = PowerPlan.For(new Target { Mode = wanted }, SimulatedLegion.Ranges);
+                var factory = PowerPlan.Factory(wanted, SimulatedLegion.Ranges);
                 var visible = PowerPlan.Adjustable.ToDictionary(limit => limit, limit => factory[limit]);
                 foreach (var copied in PowerModes.All)
-                    Assert.Equal(factory, PowerPlan.For(new Target { Mode = PowerMode.Custom, Copied = copied, Power = visible }, SimulatedLegion.Ranges));
+                    Assert.Equal(factory, PowerPlan.For(new Target { Copied = copied, Power = visible }, SimulatedLegion.Ranges));
             }
         }
 
@@ -87,103 +102,183 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Theory]
-        [InlineData(5, false)]
-        [InlineData(5, true)]
-        [InlineData(6, false)]
-        [InlineData(7, false)]
-        public void Slows_the_graphics_card_down_to_hold_the_fans(int level, bool noMeter)
+        [InlineData(5, "Performance", false)]
+        [InlineData(6, "Performance", false)]
+        [InlineData(7, "Balanced", false)]
+        [InlineData(8, "Performance", false)]
+        [InlineData(8, "Performance", true)]
+        public void Holds_the_fan_speed(int level, string copied, bool noMeter)
         {
-            _pc.NoMeter = noMeter;
-            _pc.GpuDemand = 200;
-            _control.Start(_pc, Perso(level, PowerMode.Performance));
+            Pc.NoMeter = noMeter;
+            Pc.Game = Witcher;
+            Control.Start(Pc, Perso(level, (PowerMode)Enum.Parse(typeof(PowerMode), copied)));
             Run(900);
-            int tooFast = 0, least = 999, most = 0, writes = _pc.Written.Count;
-            Run(1800, s =>
+            int tooFast = 0;
+            double least = 999, most = 0;
+            Run(1800, () =>
             {
-                if (_pc.Rpm > SimulatedLegion.Ladder[level - 1] + 100) tooFast++;
-                least = Math.Min(least, s.GpuLimitWatts.Value);
-                most = Math.Max(most, s.GpuLimitWatts.Value);
+                Assert.True(Pc.Rpm >= SimulatedLegion.Ladder[level - 1] - 1);
+                if (Pc.Rpm > SimulatedLegion.Ladder[level - 1] + 100) tooFast++;
+                least = Math.Min(least, Pc.Fps);
+                most = Math.Max(most, Pc.Fps);
             });
-            writes = _pc.Written.Count - writes;
-            _output.WriteLine($"level {level}: too fast {tooFast} s of 1800, {least} to {most} W, {writes} writes, CPU {_pc.Cpu:0} °C {_pc.Mhz} MHz, GPU {_pc.Gpu:0} °C");
+            Output.WriteLine($"level {level}: too fast {tooFast} s of 1800, {least:0.0} to {most:0.0} FPS, CPU {Pc.Cpu:0} °C {Pc.CpuWatts:0} W, GPU {Pc.Gpu:0} °C {Pc.GpuWatts:0} W {Pc.CardLimit} MHz");
+            Assert.Null(End);
             Assert.InRange(tooFast, 0, 270);
-            Assert.True(most < 120);
-            Assert.InRange(writes, 0, 60);
+            Assert.True(least > 0.85 * most);
         }
 
         [Fact]
-        public void Gives_the_power_back_when_the_fans_allow_it()
+        public void Slows_down_the_chip_that_heats()
         {
-            _pc.GpuDemand = 200;
-            _control.Start(_pc, Perso(5, PowerMode.Balanced));
+            Pc.Game = Witcher;
+            Pc.CpuDemand = 80;
+            Control.Start(Pc, Perso(8, PowerMode.Eco, false, 0, (PowerLimit.CpuInGame, 80), (PowerLimit.CpuSustained, 85)));
             Run(900);
-            int low = _pc.Limits[PowerLimit.GpuPower];
-            Assert.True(low < 80);
-            _control.Start(_pc, Perso(10, PowerMode.Balanced));
-            Assert.Equal(low, _pc.Limits[PowerLimit.GpuPower]); // goes on from there
-            Run(900);
-            Assert.Equal(80, _pc.Limits[PowerLimit.GpuPower]);
+            Assert.True(Pc.Limits[PowerLimit.CpuInGame] < 80);
+            Assert.True(Now.CpuWattsLess > 0);
+            Assert.Equal(55, Pc.Limits[PowerLimit.GpuPower]);
+            Assert.Equal(80, Now.Target.Power[PowerLimit.CpuInGame]); // the settings of the user do not move
         }
 
         [Fact]
-        public void Slows_the_processor_down_when_it_is_the_one_that_heats()
+        public void Gives_the_speed_back_when_the_fans_allow_it()
         {
-            _pc.Load = 100;
-            _control.Start(_pc, Perso(5));
+            Pc.Game = Witcher;
+            Control.Start(Pc, Perso(6, PowerMode.Balanced));
             Run(900);
-            Assert.Equal(80, _pc.Limits[PowerLimit.GpuPower]);
-            Assert.NotEqual(0u, _pc.Cap);
-            Assert.True(_pc.Rests > 0 || _pc.Gpu >= 50);
-        }
-
-        [Fact]
-        public void Forgets_the_last_game()
-        {
-            _pc.GpuDemand = 200;
-            _control.Start(_pc, Perso(4, PowerMode.Performance));
+            Assert.True(Pc.CardLimit > 0);
+            Control.Start(Pc, Perso(10, PowerMode.Balanced));
+            Assert.Equal(0, Pc.CardLimit);
+            Control.Start(Pc, Perso(6, PowerMode.Balanced));
             Run(900);
-            _pc.GpuDemand = 5;
-            _pc.Load = 5;
+            Pc.Game = null;
+            Pc.GameClosed = true;
             Run(400);
-            Assert.Equal(120, _pc.Limits[PowerLimit.GpuPower]);
+            Assert.Equal(0, Pc.CardLimit);
+        }
+
+        [Fact]
+        public void Says_when_it_is_impossible()
+        {
+            Pc.Game = Witcher;
+            Pc.Room = 45;
+            Control.Start(Pc, Perso(2));
+            bool said = false;
+            Run(1500, () => said |= Now.CannotHold);
+            Assert.True(said);
+            Assert.True(Control.Active);
         }
 
         [Fact]
         public void Tells_and_repairs_a_limit_changed_by_another_program()
         {
-            _control.Start(_pc, Perso(8, PowerMode.Balanced, (PowerLimit.GpuPower, 70)));
-            Run(5, s => Assert.DoesNotContain(s.Power, p => p.Refused));
-            _pc.Limits[PowerLimit.GpuPower] = 120;
+            Control.Start(Pc, Perso(8, PowerMode.Balanced, false, 0, (PowerLimit.GpuPower, 70)));
+            Run(5, () => Assert.DoesNotContain(Now.Power, p => p.Refused));
+            Pc.Limits[PowerLimit.GpuPower] = 120;
             Run(40);
-            Assert.Equal(70, _pc.Limits[PowerLimit.GpuPower]);
-
-            _pc.IgnoresPower = true;
-            _pc.Limits[PowerLimit.GpuPower] = 120;
+            Assert.Equal(70, Pc.Limits[PowerLimit.GpuPower]);
+            Pc.IgnoresPower = true;
+            Pc.Limits[PowerLimit.GpuPower] = 120;
             Run(40);
-            var refused = _control.Describe(_pc.Second()).Power.Single(p => p.Refused);
+            var refused = Now.Power.Single(p => p.Refused);
             Assert.Equal((PowerLimit.GpuPower, 70, 120), (refused.Limit, refused.Asked, refused.Read.Value));
         }
 
         [Fact]
-        public void Comes_back_to_the_mode_copied_and_remembers_the_settings()
+        public void Stops_and_frees_the_fan_without_a_temperature()
         {
-            _control.Start(_pc, Perso(6, PowerMode.Eco, (PowerLimit.GpuPower, 70), (PowerLimit.CpuInGame, 40)));
+            Control.Start(Pc, Perso(8, capped: true));
+            Run(100);
+            Pc.MuteTemperature = true;
+            Run(6);
+            Assert.Contains("température", End);
+            AssertFactory(PowerMode.Balanced);
+            Assert.Equal(FanTable.For(1), Pc.Table);
+        }
+
+        [Fact]
+        public void Stops_when_the_fan_does_not_follow()
+        {
+            Control.Start(Pc, Perso(8));
+            Pc.FanStuck = true;
+            Run(200);
+            Assert.Contains("ventilateur", End);
+            AssertFactory(PowerMode.Balanced);
+        }
+
+        [Fact]
+        public void Leaves_the_mode_chosen_with_the_keyboard()
+        {
+            Control.Start(Pc, Perso(5, PowerMode.Balanced, false, 1500));
+            Run(100);
+            Pc.Mode = PowerMode.Eco;
+            Run(1);
+            Assert.Contains("Fn+Q", End);
+            AssertFactory(PowerMode.Eco);
+        }
+
+        [Fact]
+        public void Puts_everything_back_when_the_start_fails()
+        {
+            Pc.RefusesTable = true;
+            Assert.Throws<InvalidOperationException>(() => Control.Start(Pc, Perso(5)));
+            Assert.Equal(PowerMode.Balanced, Pc.Mode);
+            Assert.Equal(TargetState.Off, Saved);
+        }
+
+        [Fact]
+        public void Waits_for_mains_power()
+        {
+            Control.Start(Pc, Perso(5, PowerMode.Performance, false, 1500));
+            Run(100);
+            Run(1, pluggedIn: false);
+            Assert.Equal(PowerMode.Balanced, Pc.Mode);
+            Assert.Equal(0, Pc.CardLimit);
+            Assert.True(Now.Paused);
+            Run(1);
+            Assert.Equal(PowerMode.Custom, Pc.Mode);
+            Assert.Equal(1500, Pc.CardLimit);
+        }
+
+        [Fact]
+        public void Starts_again_after_a_normal_stop_only()
+        {
+            Control.Start(Pc, Perso(4, PowerMode.Eco, false, 0, (PowerLimit.GpuPower, 70)));
+            Assert.Equal(TargetState.Trying, Saved);
+
+            // The PC switches off in the first minute: not again by itself.
+            Control = NewControl();
+            Assert.NotNull(Control.Recover(Pc, true));
+            InUse = null;
+            AssertFactory(PowerMode.Eco);
+
+            Control.Start(Pc, Perso(4, PowerMode.Eco, false, 0, (PowerLimit.GpuPower, 70)));
             Run(70);
-            _control.Suspend(_pc, true);
-            Assert.Equal(PowerMode.Eco, _pc.Mode);
+            Assert.Equal(TargetState.On, Saved);
+            Control.Suspend(Pc, true);
+            Assert.Equal(PowerMode.Eco, Pc.Mode);
+            Assert.Equal(FanTable.For(1), Pc.Table);
+            Control = NewControl();
+            Assert.Null(Control.Recover(Pc, true));
+            Assert.Equal(PowerMode.Custom, Pc.Mode);
+            Assert.Equal(4, Now.Target.FanLevel);
+            Assert.Equal(70, Pc.Limits[PowerLimit.GpuPower]);
+        }
 
-            _pc.Limits[PowerLimit.GpuPower] = 80;
-            _control = NewControl();
-            Assert.Null(_control.Recover(_pc, true));
-            Assert.Equal(PowerMode.Custom, _pc.Mode);
-            Assert.Equal(PowerMode.Custom, _control.Target.Mode);
-            Assert.Equal(PowerMode.Eco, _control.Target.Copied);
-            Assert.Equal(70, _pc.Limits[PowerLimit.GpuPower]);
-            Assert.Equal(40, _pc.Limits[PowerLimit.CpuInGame]);
-            Assert.Equal(55, _pc.Limits[PowerLimit.CpuSustained]);
-
-            _control.Stop(_pc, true);
-            Assert.Equal(PowerMode.Eco, _pc.Mode);
+        [Fact]
+        public void Sends_everything_again_after_sleep()
+        {
+            Control.Start(Pc, Perso(5, PowerMode.Balanced, false, 1500, (PowerLimit.GpuPower, 65)));
+            Run(10);
+            Pc.Limits[PowerLimit.GpuPower] = 80;
+            Pc.Table = FanTable.For(1);
+            Pc.CardLimit = 0;
+            Pc.Now = Pc.Now.AddHours(1);
+            Run(1);
+            Assert.Equal(65, Pc.Limits[PowerLimit.GpuPower]);
+            Assert.Equal(FanTable.For(5), Pc.Table);
+            Assert.Equal(1500, Pc.CardLimit);
         }
 
         [Fact]
@@ -194,15 +289,80 @@ namespace LenovoPowerSwitch.Tests
             Assert.NotEqual(PowerMode.Custom.Name(), status.ModeName);
         }
 
-        [Fact]
-        public void Sends_everything_again_after_sleep()
+        // ---- Fan cap
+
+        [Theory]
+        [InlineData("Accepts", 1)]
+        [InlineData("OnlyBeforeCustomMode", 3)]
+        public void The_cap_is_locked_in_the_pc(string low, int modeChanges)
         {
-            _control.Start(_pc, Perso(5, PowerMode.Balanced, (PowerLimit.GpuPower, 65)));
-            Run(10);
-            _pc.Limits[PowerLimit.GpuPower] = 80;
-            _pc.Now = _pc.Now.AddHours(1);
-            Run(1);
-            Assert.Equal(65, _pc.Limits[PowerLimit.GpuPower]);
+            Pc.Low = (SimulatedLegion.LowTable)Enum.Parse(typeof(SimulatedLegion.LowTable), low);
+            Pc.Game = Witcher;
+            Control.Start(Pc, Perso(6, PowerMode.Performance, capped: true));
+            Assert.Equal(modeChanges, Pc.Changes.Count);
+            Assert.Equal(CapState.Locked, Now.Cap);
+            Assert.Equal(new byte[] { 6, 6, 6, 6, 6, 6, 7, 8, 8, 8 }, Pc.Table);
+            Assert.Equal(120, Pc.Limits[PowerLimit.GpuPower]);
+            Run(1500, () => Assert.True(Pc.Rpm <= 3700));
+            Control.Stop(Pc, true);
+            Assert.Equal(FanTable.For(1), Pc.Table);
+        }
+
+        [Theory]
+        [InlineData("Replaces")]
+        [InlineData("AcceptsButIgnores")]
+        public void A_refused_cap_is_said_and_replaced_by_less_power(string low)
+        {
+            Pc.Low = (SimulatedLegion.LowTable)Enum.Parse(typeof(SimulatedLegion.LowTable), low);
+            Pc.Game = Witcher;
+            Control.Start(Pc, Perso(8, PowerMode.Performance, capped: true));
+            Run(600);
+            Assert.Equal(CapState.Refused, Now.Cap);
+            Assert.Equal(FanTable.For(8), Pc.Table);
+            int changes = Pc.Changes.Count, loud = 0;
+            Run(1800, () => loud += Pc.Rpm > 3800 ? 1 : 0);
+            Assert.InRange(loud, 0, 180);
+            Assert.Equal(changes, Pc.Changes.Count); // it does not insist
+        }
+
+        [Fact]
+        public void The_factory_curve_comes_back_when_the_pc_is_too_hot()
+        {
+            Pc.Game = Witcher;
+            Control.Start(Pc, Perso(8, PowerMode.Balanced, capped: true));
+            Run(300);
+            Pc.Room = 60;
+            Run(400);
+            Assert.Equal(CapState.Lifted, Now.Cap);
+            Assert.Equal(FanTable.For(8), Pc.Table);
+            Pc.Room = 25;
+            Run(600);
+            Assert.Equal(CapState.Locked, Now.Cap);
+            Assert.Equal(FanTable.For(8, true), Pc.Table);
+        }
+
+        [Fact]
+        public void The_cap_can_be_removed_and_set_again()
+        {
+            Control.Start(Pc, Perso(6, capped: true));
+            Control.Start(Pc, Perso(6));
+            Assert.Equal(CapState.Off, Now.Cap);
+            Assert.Equal(FanTable.For(6), Pc.Table);
+            Control.Start(Pc, Perso(10, capped: true));
+            Assert.Equal(FanTable.For(8, true), Pc.Table);
+        }
+
+        [Fact]
+        public void The_guard_puts_the_factory_fans_back()
+        {
+            Control.Start(Pc, Perso(8, PowerMode.Performance, capped: true));
+            TargetControl.PutBack(Pc, InUse.Value, true);
+            Assert.Equal(PowerMode.Performance, Pc.Mode);
+            Assert.Equal(FanTable.For(1), Pc.Table);
+            int writes = Pc.Tables.Count;
+            TargetControl.PutBack(Pc, PowerMode.Eco, true); // another mode was chosen meanwhile
+            Assert.Equal(PowerMode.Performance, Pc.Mode);
+            Assert.Equal(writes, Pc.Tables.Count);
         }
     }
 }

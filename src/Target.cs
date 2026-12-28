@@ -6,47 +6,49 @@ using System.Linq;
 
 namespace LenovoPowerSwitch
 {
-    /// <summary>What the user asks for: a fan speed, a processor temperature and, for "Perso", power limits.</summary>
+    /// <summary>The settings of the "Perso" mode: a fan speed, which is the only target, and limits.</summary>
     internal struct Target
     {
-        public const int MinCelsius = 60, MaxCelsius = 95;
-
-        /// <summary>The mode it is based on: its power limits are kept. Custom for "Perso".</summary>
-        public PowerMode Mode;
-        /// <summary>For "Perso": the factory mode it was copied from. It gives the limits that are not in Power.</summary>
+        /// <summary>The factory mode it was copied from. It gives the limits that are not in Power, and is put back at the end.</summary>
         public PowerMode Copied;
-        /// <summary>For "Perso": the limits chosen by the user, null for none. Never changed, only replaced.</summary>
+        /// <summary>The limits chosen by the user, null for none. Never changed, only replaced.</summary>
         public IReadOnlyDictionary<PowerLimit, int> Power;
+        /// <summary>Highest frequency of the graphics card, in MHz; 0 = no limit.</summary>
+        public int GpuMhz;
         /// <summary>1 to 10, the levels of the firmware.</summary>
         public int FanLevel;
-        public int Celsius;
-
-        /// <summary>The factory mode whose limits are used, and that is put back at the end.</summary>
-        public PowerMode PowerSource => Mode == PowerMode.Custom ? Copied : Mode;
+        /// <summary>The fans must never go above FanTable.CapLevel, even when the PC gets hot.</summary>
+        public bool Capped;
 
         public Target Checked() => new Target
         {
-            Mode = Array.IndexOf(PowerModes.Targets, Mode) < 0 ? PowerMode.Performance : Mode,
             Copied = Array.IndexOf(PowerModes.All, Copied) < 0 ? PowerMode.Balanced : Copied,
-            Power = Mode == PowerMode.Custom ? Power : null, // checked against the firmware by PowerPlan
-            FanLevel = Math.Max(1, Math.Min(FanTable.Levels, FanLevel)),
-            Celsius = Math.Max(MinCelsius, Math.Min(MaxCelsius, Celsius)),
+            Power = Power, // checked against the firmware by PowerPlan
+            GpuMhz = GpuMhz <= 0 ? 0 : Math.Max(LowestGpuMhz, GpuMhz),
+            FanLevel = Math.Max(1, Math.Min(Capped ? FanTable.CapLevel : FanTable.Levels, FanLevel)),
+            Capped = Capped,
         };
+
+        public const int LowestGpuMhz = 900;
     }
 
     internal static class FanTable
     {
         public const int Levels = 10;
 
+        /// <summary>About 3700 rpm. The firmware itself starts its custom mode with 1, 2, … 8, 8, 8.</summary>
+        public const int CapLevel = 8;
+
         /// <summary>
         /// The fan level for each of the ten temperature steps of the firmware: at least the chosen level, and never less
-        /// than the factory table 1, 2, … 10. The firmware therefore still speeds the fans up by itself when the PC gets
-        /// hot, even if this program stops working.
+        /// than the factory table 1, 2, … 10, or than 1, 2, … 8, 8, 8 with the cap. The firmware therefore still speeds the
+        /// fans up by itself when the PC gets hot, even if this program stops working.
         /// </summary>
-        public static byte[] For(int level)
+        public static byte[] For(int level, bool capped = false)
         {
-            if (level < 1 || level > Levels) throw new ArgumentOutOfRangeException(nameof(level));
-            return Enumerable.Range(1, Levels).Select(step => (byte)Math.Max(step, level)).ToArray();
+            int highest = capped ? CapLevel : Levels;
+            if (level < 1 || level > highest) throw new ArgumentOutOfRangeException(nameof(level));
+            return Enumerable.Range(1, Levels).Select(step => (byte)Math.Min(highest, Math.Max(step, level))).ToArray();
         }
 
         /// <summary>
@@ -55,7 +57,7 @@ namespace LenovoPowerSwitch
         /// </summary>
         public static byte[] Bytes(byte[] levels)
         {
-            if (levels.Length != Levels || levels.Where((level, i) => level < i + 1 || level > Levels).Any())
+            if (levels.Length != Levels || levels.Where((level, i) => level < Math.Min(i + 1, CapLevel) || level > Levels).Any())
                 throw new ArgumentException("Table de ventilation refusée : " + string.Join(", ", levels));
             var bytes = new byte[64];
             bytes[0] = 1;
@@ -67,40 +69,24 @@ namespace LenovoPowerSwitch
     internal enum TargetState
     {
         Off,
-        /// <summary>Being applied for the first minute. Found at startup, it means that the PC stopped meanwhile.</summary>
+        /// <summary>Being applied for the first minute, or optimised. Found at startup, it means that the PC stopped meanwhile.</summary>
         Trying,
         On,
     }
 
-    /// <summary>The targets of the modes, the one in use and its state, kept in a small text file.</summary>
+    /// <summary>The settings of "Perso" outside the games that have their own, and its state, kept in a small text file.</summary>
     internal sealed class TargetFile
     {
         private readonly string _path;
-
-        private readonly Dictionary<PowerMode, Target> _targets = new[]
-        {
-            new Target { Mode = PowerMode.Eco, FanLevel = 3, Celsius = 75 },
-            new Target { Mode = PowerMode.Balanced, FanLevel = 4, Celsius = 80 },
-            new Target { Mode = PowerMode.Performance, FanLevel = 5, Celsius = 85 },
-            new Target { Mode = PowerMode.Custom, Copied = PowerMode.Balanced, FanLevel = 4, Celsius = 80 },
-        }.ToDictionary(t => t.Mode);
-        private PowerMode _mode = PowerMode.Performance;
+        private Target _target = new Target { Copied = PowerMode.Balanced, FanLevel = 6 }.Checked();
 
         public TargetState State;
 
-        /// <summary>The target in use, or the last one. Setting it keeps the ones of the other modes.</summary>
         public Target Target
         {
-            get => _targets[_mode];
-            set
-            {
-                value = value.Checked();
-                _mode = value.Mode;
-                _targets[_mode] = value;
-            }
+            get => _target;
+            set => _target = value.Checked();
         }
-
-        public IEnumerable<Target> All => _targets.Values.ToArray();
 
         public TargetFile(string path)
         {
@@ -115,39 +101,25 @@ namespace LenovoPowerSwitch
                 }
             }
             catch (IOException) { } // first start
-            // Version 1.2.0 only had the performance mode, under these names.
-            Load(values, PowerMode.Performance, "fan", "celsius");
-            foreach (var mode in PowerModes.Targets) Load(values, mode, "fan." + mode, "celsius." + mode);
-            LoadPower(values);
-            _mode = values.TryGetValue("mode", out string name) && Enum.TryParse(name, out PowerMode used) && _targets.ContainsKey(used) ? used : PowerMode.Performance;
-            if (values.TryGetValue("state", out string state)) Enum.TryParse(state, out State);
-        }
-
-        private void Load(Dictionary<string, string> values, PowerMode mode, string fan, string celsius)
-        {
-            if (values.TryGetValue(fan, out string text) && int.TryParse(text, out int level)
-                && values.TryGetValue(celsius, out text) && int.TryParse(text, out int degrees))
-                _targets[mode] = new Target { Mode = mode, FanLevel = level, Celsius = degrees }.Checked();
-        }
-
-        private void LoadPower(Dictionary<string, string> values)
-        {
-            var target = _targets[PowerMode.Custom];
-            if (values.TryGetValue("copied", out string name) && Enum.TryParse(name, out PowerMode copied)) target.Copied = copied;
+            // The names of version 1.4. Up to that version, the other modes could also have a fan speed.
+            if (values.TryGetValue("fan.Custom", out string text) && int.TryParse(text, out int level)) _target.FanLevel = level;
+            if (values.TryGetValue("copied", out text) && Enum.TryParse(text, out PowerMode copied)) _target.Copied = copied;
+            if (values.TryGetValue("gpu-mhz", out text) && int.TryParse(text, out int mhz)) _target.GpuMhz = mhz;
+            _target.Capped = values.TryGetValue("capped", out text) && text == "1";
             var power = new Dictionary<PowerLimit, int>();
             foreach (var limit in PowerPlan.Adjustable)
-                if (values.TryGetValue("power." + limit, out string text) && int.TryParse(text, out int value)) power[limit] = value;
-            target.Power = power;
-            _targets[PowerMode.Custom] = target.Checked();
+                if (values.TryGetValue("power." + limit, out text) && int.TryParse(text, out int value)) power[limit] = value;
+            if (power.Count > 0) _target.Power = power;
+            _target = _target.Checked();
+            if (values.TryGetValue("state", out text)) Enum.TryParse(text, out State);
+            if (values.TryGetValue("mode", out text) && text != nameof(PowerMode.Custom)) State = TargetState.Off;
         }
 
         public void Save()
         {
-            string text = "mode=" + _mode + "\r\nstate=" + State + "\r\n" + string.Concat(_targets.Values.Select(t =>
-                string.Format(CultureInfo.InvariantCulture, "fan.{0}={1}\r\ncelsius.{0}={2}\r\n", t.Mode, t.FanLevel, t.Celsius)));
-            var custom = _targets[PowerMode.Custom];
-            text += "copied=" + custom.Copied + "\r\n";
-            if (custom.Power != null) text += string.Concat(custom.Power.Select(p => string.Format(CultureInfo.InvariantCulture, "power.{0}={1}\r\n", p.Key, p.Value)));
+            string text = string.Format(CultureInfo.InvariantCulture, "mode=Custom\r\nstate={0}\r\nfan.Custom={1}\r\ncopied={2}\r\ngpu-mhz={3}\r\ncapped={4}\r\n",
+                State, _target.FanLevel, _target.Copied, _target.GpuMhz, _target.Capped ? 1 : 0);
+            if (_target.Power != null) text += string.Concat(_target.Power.Select(p => string.Format(CultureInfo.InvariantCulture, "power.{0}={1}\r\n", p.Key, p.Value)));
             // Written through to the disk: "Trying" must survive a sudden power off.
             using (var stream = new FileStream(_path, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))
             using (var writer = new StreamWriter(stream))

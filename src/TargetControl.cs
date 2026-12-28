@@ -14,110 +14,182 @@ namespace LenovoPowerSwitch
         public bool Refused => Read.HasValue && Read != Asked;
     }
 
+    /// <summary>What became of the wish that the fans never go above FanTable.CapLevel.</summary>
+    internal enum CapState
+    {
+        Off,
+        /// <summary>The PC has kept the capped table.</summary>
+        Locked,
+        /// <summary>The PC has put its own table back: only the power keeps the fans slow.</summary>
+        Refused,
+        /// <summary>The PC was too hot: its own table is back for a while.</summary>
+        Lifted,
+    }
+
     /// <summary>What is applied right now, for the window.</summary>
     internal sealed class TargetStatus
     {
+        /// <summary>The settings in use: the ones of the game in front if it has some, the general ones otherwise.</summary>
         public Target Target;
         /// <summary>Waiting for mains power.</summary>
         public bool Paused;
-        public int TargetRpm;
-        public uint LimitMhz;
-        public double? Mhz;
-        public Constraint Constraint;
-        public int Ceiling;
-        public bool CannotHold;
         public AppliedPower[] Power = new AppliedPower[0];
-        /// <summary>Power of the graphics card: the most that the user wants; the limit now; measured. Null when unknown.</summary>
-        public int? GpuMaxWatts, GpuLimitWatts, GpuWatts;
-        public bool GpuHeldByTemperature;
+        public CapState Cap;
+        /// <summary>What is taken away for the fans or the heat, compared with the settings.</summary>
+        public int GpuMhzNow, CpuWattsLess, GpuWattsLess;
+        /// <summary>Everything is at its lowest, and it is still too hot for this fan speed.</summary>
+        public bool CannotHold;
+        public bool CardRefuses;
+        public string Game;
+        public double Fps;
+        /// <summary>What was learnt about the game; null when nothing.</summary>
+        public GameProfile Profile;
+        /// <summary>The settings are the ones of the game.</summary>
+        public HeldResult Result;
+        /// <summary>These settings were found for this very fan speed.</summary>
+        public bool Exact;
+
+        public bool Learning, WaitsForGame;
+        public string Step = "", Message;
+        public double Progress;
+        public int SecondsLeft;
     }
 
     /// <summary>
-    /// Holds a fan speed and a temperature: custom mode of the firmware (the only one
-    /// where it follows a fan table) with the power limits of the mode chosen by the user, a fan
-    /// table for the lowest fan speed, and a processor frequency limit that follows the Governor. In the "Perso" mode, the
-    /// power of the graphics card also follows the GpuGovernor.
-    /// Whatever goes wrong, it ends with the frequency limit removed and the fans back under a factory mode.
-    /// Use from one thread only.
+    /// The "Perso" mode: the custom mode of the firmware (the only one where it follows a fan table and power limits), with
+    /// the settings of the user or the ones that "Optimiser" has found for the game in front. The fans follow the
+    /// temperatures: each chip gets less power when it reaches the temperature at which they would exceed the speed chosen.
+    /// Whatever goes wrong, it ends with the factory fan table and a factory mode. Use from one thread only.
     /// </summary>
     internal sealed class TargetControl
     {
         private const int MissingReadings = 5, TrialSeconds = 60, StillSeconds = 40, CheckSeconds = 30, GpuAwakeCelsius = 50;
+        private const int CutWatts = 5;
+        private const double CutClock = 0.03;
 
         private readonly TargetFile _file;
-        private readonly ICpuCap _cap;
+        private readonly string _games;
         private readonly ICpuClock _clock;
         private readonly IGpuMeter _meter;
-        private readonly int _baseMhz;
+        private readonly IGameWatch _watch;
+        private readonly Action<PowerMode?> _inUse;
         private readonly Func<DateTime> _now;
-        private Governor _governor;
-        private GpuGovernor _gpu;
-        private double? _gpuLead;
-        private bool _gpuBlamed;
-        private int _sinceCheck;
-        private Dictionary<PowerLimit, AppliedPower> _power = new Dictionary<PowerLimit, AppliedPower>();
-        private uint _applied;
+
+        private bool _active, _paused;
         private int[] _ladder;
-        private int _missing, _slow;
-        private bool _paused, _tableSentAgain;
+        private IReadOnlyList<PowerRange> _ranges;
+        private IReadOnlyList<FanCurve> _curves;
+        private readonly Dictionary<PowerLimit, AppliedPower> _power = new Dictionary<PowerLimit, AppliedPower>();
+        private int _cardMhz;
+        private bool _cardRefuses;
+        private int _missing, _slow, _sinceCheck;
+        private bool _tableSentAgain;
         private DateTime _started, _last;
 
-        public TargetControl(TargetFile file, ICpuCap cap, ICpuClock clock, IGpuMeter meter, int baseMhz, Func<DateTime> now)
+        // Fan table
+        private byte[] _table;
+        private CapState _cap;
+        private int _boiling, _calm, _calmNeeded, _above;
+
+        // Heat
+        private HeatGovernor _gpuHeat, _cpuHeat;
+        private int _margin, _tooFast;
+        private double? _mhz, _smoothFan;
+        private int _reference; // frequency of the card when it was first slowed down
+
+        // Game
+        private GameReading _game;
+        private GameProfile _profile;
+        private Optimizer _optimizer;
+        private string _student, _candidate; // the game being learnt; the one seen until it is certain
+        private int _seen;
+        private bool _waits;
+        private string _message;
+
+        /// <param name="games">Folder of the settings of each game.</param>
+        /// <param name="inUse">Told before the custom mode starts, with the mode to put back, and with null once it is put back.</param>
+        public TargetControl(TargetFile file, string games, ICpuClock clock, IGpuMeter meter, IGameWatch watch, Action<PowerMode?> inUse, Func<DateTime> now)
         {
             _file = file;
-            _cap = cap;
+            _games = games;
             _clock = clock;
             _meter = meter;
-            _baseMhz = baseMhz;
+            _watch = watch;
+            _inUse = inUse;
             _now = now;
         }
 
-        public bool Active => _governor != null || _paused;
-        public Target Target => _file.Target;
+        public bool Active => _active || _paused;
+
+        /// <summary>The result of the learning that has just ended; to be cleared by the reader.</summary>
+        public string Finished { get; set; }
 
         /// <summary>To be called once, before anything else.</summary>
         /// <returns>A message for the user, or null.</returns>
         public string Recover(IFirmware firmware, bool pluggedIn)
         {
-            _cap.Restore(); // left by a crash
+            _meter.LimitMhz(0); // left by a crash
             if (_file.State == TargetState.Off) return null;
             if (_file.State == TargetState.On)
             {
-                if (pluggedIn) Start(firmware, _file.Target);
+                if (pluggedIn) Start(firmware, _file.Target, false);
                 else _paused = true;
                 return null;
             }
             // Never again by itself: it could switch the PC off at every start.
             Save(TargetState.Off);
             LeaveCustomMode(firmware, pluggedIn);
-            return "Le PC ou le programme s'est arrêté juste après son activation. Il n'a pas été réactivé.";
+            return "Le PC ou le programme s'est arrêté pendant un essai. Perso n'a pas été réactivé.";
         }
 
-        public void Start(IFirmware firmware, Target target)
+        /// <summary>Starts, or changes the settings: the ones of the game in front if it has some, the general ones otherwise.</summary>
+        /// <param name="edited">False: only the fan speed and its cap are new.</param>
+        public void Start(IFirmware firmware, Target target, bool edited = true)
         {
             target = target.Checked();
             _ladder = firmware.ReadFanLadder();
             if (_ladder == null) throw new InvalidOperationException("Ce PC ne permet pas de régler son ventilateur.");
-            bool sameMode = _governor != null && _file.Target.Mode == target.Mode;
+            _ranges = firmware.ReadPowerRanges();
+            _curves = firmware.ReadFanCurves();
+            if (edited && _active && _profile?.For(_file.Target.FanLevel) != null)
+            {
+                _profile.Results[target.FanLevel] = new HeldResult { Power = PowerPlan.For(target, _ranges), GpuMhz = target.GpuMhz };
+                _profile.Save(_games);
+                edited = false;
+            }
+            if (!edited)
+            {
+                target.Copied = _file.Target.Copied;
+                target.Power = _file.Target.Power;
+                target.GpuMhz = _file.Target.GpuMhz;
+            }
             _file.Target = target;
             Save(TargetState.Trying);
             _paused = false;
+            _optimizer = null;
             try
             {
-                if (firmware.ReadMode() != PowerMode.Custom) firmware.ChangeMode(PowerMode.Custom);
-                if (!sameMode)
+                if (!_active)
                 {
+                    _inUse(target.Copied);
+                    if (firmware.ReadMode() != PowerMode.Custom) firmware.ChangeMode(PowerMode.Custom);
                     _power.Clear();
-                    _gpu = null;
+                    _cap = CapState.Off;
+                    _calmNeeded = 120;
+                    _table = null;
+                    _cardMhz = 0;
+                    _cardRefuses = false;
+                    _message = null;
+                    _profile = null;
+                    _clock.Read(out _, out _); // starts a new measurement
+                    _active = true;
                 }
-                UsePower(firmware, target);
-                firmware.WriteFanTable(FanTable.For(target.FanLevel));
-                _governor = new Governor(target.Celsius, _ladder[target.FanLevel - 1], target.FanLevel < _ladder.Length ? _ladder[target.FanLevel] : 0, _baseMhz, _governor);
+                Forget();
                 _started = _last = _now();
-                _missing = _slow = 0;
+                _missing = _slow = _sinceCheck = 0;
                 _tableSentAgain = false;
-                _clock.Read(out _, out _); // starts a new measurement
-                Apply(_applied);
+                Apply(firmware);
+                UseTable(firmware);
             }
             catch
             {
@@ -125,6 +197,38 @@ namespace LenovoPowerSwitch
                 throw;
             }
         }
+
+        /// <summary>The next seconds will be different: another fan speed, other settings, another game.</summary>
+        private void Forget()
+        {
+            _gpuHeat = new HeatGovernor();
+            _cpuHeat = new HeatGovernor();
+            _margin = _tooFast = _reference = 0;
+            _smoothFan = null;
+        }
+
+        /// <summary>Looks for the best settings for the game that comes in front.</summary>
+        public void Optimise()
+        {
+            if (!_active || _optimizer != null || _student != null) return;
+            _message = null;
+            _candidate = null;
+            _seen = 0;
+            _student = "";
+            _waits = true;
+            Save(TargetState.Trying);
+        }
+
+        public void StopOptimising()
+        {
+            _optimizer = null;
+            _student = null;
+            if (!_active) return;
+            Forget();
+            _started = _now();
+        }
+
+        private bool Learning => _student != null;
 
         /// <summary>The user does not want it any more, or it cannot go on.</summary>
         public void Stop(IFirmware firmware, bool pluggedIn)
@@ -143,22 +247,29 @@ namespace LenovoPowerSwitch
 
         private void Release(IFirmware firmware, bool pluggedIn)
         {
-            bool controlled = _governor != null;
-            _governor = null;
-            _gpu = null;
+            bool controlled = _active;
+            _active = _paused = false;
+            _optimizer = null;
+            _student = null;
             _power.Clear();
+            _profile = null;
+            _game = default;
+            _watch.Rest();
+            _meter.LimitMhz(0);
             _meter.Rest();
-            _paused = false;
-            _applied = 0;
-            _cap.Restore();
             if (controlled || firmware?.ReadMode() == PowerMode.Custom) LeaveCustomMode(firmware, pluggedIn);
+            _inUse(null);
         }
 
-        private void LeaveCustomMode(IFirmware firmware, bool pluggedIn)
+        private void LeaveCustomMode(IFirmware firmware, bool pluggedIn) => PutBack(firmware, _file.Target.Copied, pluggedIn);
+
+        /// <summary>The factory fan table, then a factory mode.</summary>
+        public static void PutBack(IFirmware firmware, PowerMode mode, bool pluggedIn)
         {
-            var mode = _file.Target.PowerSource;
             if (!pluggedIn && mode == PowerMode.Performance) mode = PowerMode.Balanced; // performance needs mains power
-            if (firmware?.ReadMode() == PowerMode.Custom) firmware.ChangeMode(mode);
+            if (firmware?.ReadMode() != PowerMode.Custom) return;
+            try { firmware.WriteFanTable(FanTable.For(1)); }
+            finally { firmware.ChangeMode(mode); }
         }
 
         /// <summary>To be called every second while Active.</summary>
@@ -167,7 +278,7 @@ namespace LenovoPowerSwitch
         {
             if (_paused)
             {
-                if (pluggedIn) Start(firmware, _file.Target);
+                if (pluggedIn) Start(firmware, _file.Target, false);
                 return null;
             }
             if (!pluggedIn)
@@ -186,11 +297,14 @@ namespace LenovoPowerSwitch
             var now = _now();
             if ((now - _last).TotalSeconds > 15) // lost during sleep
             {
-                firmware.WriteFanTable(FanTable.For(_file.Target.FanLevel));
+                _table = null;
+                UseTable(firmware);
                 foreach (var power in _power.Values.ToArray()) Write(firmware, power.Limit, power.Asked);
+                _cardMhz = -1;
+                _optimizer?.Interrupt();
             }
             _last = now;
-            _clock.Read(out double? mhz, out double? load);
+            _clock.Read(out double? mhz, out _);
             status.Mhz = mhz;
             if (!status.Cpu.HasValue || !status.Fan.HasValue)
             {
@@ -209,38 +323,214 @@ namespace LenovoPowerSwitch
                     Stop(firmware, true);
                     return "Le ventilateur ne suit pas la vitesse demandée (" + status.Fan + " tr/min).";
                 }
-                firmware.WriteFanTable(FanTable.For(_file.Target.FanLevel));
+                _table = null;
+                UseTable(firmware);
                 _tableSentAgain = true;
                 _slow = 0;
             }
 
-            var duty = _gpu == null ? FanDuty.Watch : StepGpu(firmware, status);
-            _governor.Add(status.Cpu.Value, status.Fan.Value, mhz, load, duty);
-            if (_governor.Ignored)
+            // Measuring keeps the card awake: only while it is warm, so already in use.
+            if (status.Gpu >= GpuAwakeCelsius)
             {
-                Stop(firmware, true);
-                return "Le processeur ne respecte pas la limite de fréquence de Windows.";
+                status.GpuWatts = _meter.ReadWatts();
+                status.GpuMhz = _meter.ReadMhz();
+                _mhz = _mhz + 0.2 * (status.GpuMhz - _mhz) ?? status.GpuMhz;
             }
-            if (_governor.Limit != _applied) Apply(_governor.Limit);
+            else
+            {
+                _meter.Rest();
+                _mhz = null;
+            }
+            try { _game = _watch.Read(); }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                _game = default;
+                if (Learning)
+                {
+                    _message = "Windows ne donne pas les FPS : " + ex.Message;
+                    StopOptimising();
+                }
+            }
+            bool playing = _game.Name != null && _game.Fps >= 5;
+
+            WatchHeat(firmware, status);
+            if (Learning) Learn(firmware, status, playing);
+            else
+            {
+                FollowGame(playing);
+                HoldFans(status);
+            }
+            Apply(firmware);
             if (++_sinceCheck >= CheckSeconds) CheckPower(firmware);
-            if (_file.State == TargetState.Trying && (now - _started).TotalSeconds >= TrialSeconds) Save(TargetState.On);
+            if (!Learning && _file.State == TargetState.Trying && (now - _started).TotalSeconds >= TrialSeconds) Save(TargetState.On);
             return null;
         }
 
-        /// <summary>Sends the limits that are not in place yet.</summary>
-        private void UsePower(IFirmware firmware, Target target)
+        // ---- Fan table
+
+        /// <summary>Sends the fan table, unless it is there already. A capped one is read again: the PC may refuse it.</summary>
+        private void UseTable(IFirmware firmware)
         {
-            var ranges = firmware.ReadPowerRanges();
-            var plan = PowerPlan.For(target, ranges);
-            if (target.Mode == PowerMode.Custom && plan.TryGetValue(PowerLimit.GpuPower, out int max))
+            var target = _file.Target;
+            if (!target.Capped) _cap = CapState.Off;
+            else if (_cap == CapState.Off) _cap = CapState.Locked; // to be tried
+            var table = FanTable.For(target.FanLevel, _cap == CapState.Locked);
+            if (_table != null && table.SequenceEqual(_table)) return;
+            _table = table;
+            firmware.WriteFanTable(table);
+            if (_cap != CapState.Locked || Has(firmware, table)) return;
+            // The PC replaces what is too low in custom mode, but it may keep what it finds when this mode starts.
+            firmware.ChangeMode(target.Copied == PowerMode.Performance ? PowerMode.Balanced : target.Copied);
+            firmware.WriteFanTable(table);
+            firmware.ChangeMode(PowerMode.Custom);
+            foreach (var power in _power.Values.ToArray()) Write(firmware, power.Limit, power.Asked);
+            if (!Has(firmware, table)) RefuseCap(firmware);
+        }
+
+        private void RefuseCap(IFirmware firmware)
+        {
+            _cap = CapState.Refused;
+            _table = FanTable.For(_file.Target.FanLevel);
+            firmware.WriteFanTable(_table);
+        }
+
+        private static bool Has(IFirmware firmware, byte[] table)
+        {
+            var now = firmware.ReadFanTable();
+            return now != null && now.SequenceEqual(table);
+        }
+
+        /// <summary>With the cap, the fans do not speed up any more when the PC gets hot: this takes over.</summary>
+        private void WatchHeat(IFirmware firmware, Status status)
+        {
+            if (_cap == CapState.Locked)
             {
-                int celsius = plan.TryGetValue(PowerLimit.GpuTemperature, out int limit) ? limit : 87;
-                _gpu = new GpuGovernor(ranges.First(r => r.Limit == PowerLimit.GpuPower), max, celsius, _ladder, target.FanLevel, _gpu);
-                plan[PowerLimit.GpuPower] = _gpu.Limit;
+                // The table was accepted, but the fans do not follow it.
+                int level = FanTable.CapLevel;
+                _above = status.Fan > (_ladder[level - 1] + _ladder[level]) / 2 ? _above + 1 : 0;
+                var most = HeatLimits.For(_curves, level);
+                bool powerless = !Learning && (_gpuHeat.Exhausted && status.Gpu > most.Gpu || _cpuHeat.Exhausted && status.Cpu > most.Cpu);
+                _boiling = status.Cpu > HeatLimits.HardCpu + 1 || status.Gpu > HeatLimits.HardGpu + 1 ? _boiling + 1 : 0;
+                if (_above >= 40)
+                {
+                    _above = 0;
+                    RefuseCap(firmware);
+                }
+                else if (_boiling >= 8 || powerless)
+                {
+                    _cap = CapState.Lifted;
+                    _boiling = _calm = 0;
+                    UseTable(firmware);
+                }
             }
-            foreach (var pair in plan)
+            else if (_cap == CapState.Lifted)
+            {
+                var limits = Limits;
+                _calm = status.Cpu < limits.Cpu - 3 && !(status.Gpu >= limits.Gpu - 3) ? _calm + 1 : 0;
+                if (_calm < (Learning ? 10 : _calmNeeded)) return;
+                if (!Learning) _calmNeeded = Math.Min(3600, 2 * _calmNeeded);
+                _cap = CapState.Off;
+                UseTable(firmware);
+            }
+        }
+
+        // ---- Heat
+
+        private HeatLimits Limits => HeatLimits.For(_curves, _file.Target.FanLevel);
+
+        /// <summary>Clearly faster than the speed asked for: 40 % of the way to the next one.</summary>
+        private double TooFast
+        {
+            get
+            {
+                int level = _file.Target.FanLevel;
+                return level < _ladder.Length ? _ladder[level - 1] + 0.4 * (_ladder[level] - _ladder[level - 1]) : double.MaxValue;
+            }
+        }
+
+        private void HoldFans(Status status)
+        {
+            var limits = Limits;
+            _smoothFan = _smoothFan + 0.25 * (status.Fan - _smoothFan) ?? status.Fan;
+            // Faster than the temperatures say: the firmware waits for a lower one before it slows them down again.
+            bool cool = status.Cpu <= limits.Cpu - _margin && !(status.Gpu > limits.Gpu - _margin);
+            _tooFast = _smoothFan > TooFast && cool && _cap != CapState.Lifted ? _tooFast + 1 : 0;
+            if (_tooFast >= 40)
+            {
+                _tooFast = 0;
+                _margin = Math.Min(8, _margin + 2);
+            }
+
+            int before = _gpuHeat.Cut;
+            if (status.Gpu.HasValue) _gpuHeat.Add(status.Gpu.Value, limits.Gpu - _margin, GpuSteps);
+            if (before == 0 && _gpuHeat.Cut > 0)
+            {
+                int most = Current.GpuMhz;
+                _reference = _mhz.HasValue ? most > 0 ? Math.Min(most, (int)_mhz) : (int)_mhz : most;
+            }
+            _cpuHeat.Add(status.Cpu.Value, limits.Cpu - _margin, CpuSteps);
+        }
+
+        private int GpuSteps => ByClock ? Math.Max(1, (int)((1 - Target.LowestGpuMhz / (_reference > 0 ? _reference : _mhz.Value)) / CutClock)) : StepsOf(PowerPlan.GraphicsCard);
+
+        private int CpuSteps => StepsOf(PowerPlan.Processor);
+
+        private int StepsOf(PowerLimit[] limits) => Current.Power.Where(p => Array.IndexOf(limits, p.Key) >= 0).Select(p => Steps(p.Key, p.Value)).DefaultIfEmpty(0).Max();
+
+        private int Steps(PowerLimit limit, int watts) => (watts - _ranges.First(r => r.Limit == limit).Min + CutWatts - 1) / CutWatts;
+
+        /// <summary>The frequency of the card is more precise than its power; without the driver, only the power is left.</summary>
+        private bool ByClock => !_cardRefuses && (_mhz.HasValue || _reference > 0);
+
+        // ---- Settings
+
+        private struct Settings
+        {
+            public Dictionary<PowerLimit, int> Power;
+            public int GpuMhz;
+        }
+
+        private HeldResult Result => _profile?.For(_file.Target.FanLevel);
+
+        /// <summary>Before anything is taken away for the heat.</summary>
+        private Settings Current
+        {
+            get
+            {
+                if (_optimizer != null) return new Settings { Power = _optimizer.Power, GpuMhz = _optimizer.GpuMhz };
+                var result = Result;
+                if (result == null) return new Settings { Power = PowerPlan.For(_file.Target, _ranges), GpuMhz = _file.Target.GpuMhz };
+                var target = _file.Target;
+                target.Power = result.Power;
+                return new Settings { Power = PowerPlan.For(target, _ranges), GpuMhz = result.GpuMhz };
+            }
+        }
+
+        private void Apply(IFirmware firmware)
+        {
+            var wanted = Current;
+            if (_optimizer == null)
+            {
+                if (_gpuHeat.Cut > 0 && _reference > 0 && !_cardRefuses) wanted.GpuMhz = Math.Max(Target.LowestGpuMhz, (int)Math.Round(_reference * (1 - CutClock * _gpuHeat.Cut) / 15) * 15);
+                else foreach (var limit in PowerPlan.GraphicsCard) Take(wanted.Power, limit, _gpuHeat.Cut);
+                foreach (var limit in PowerPlan.Processor) Take(wanted.Power, limit, _cpuHeat.Cut);
+            }
+            foreach (var pair in wanted.Power)
                 if (!_power.TryGetValue(pair.Key, out var current) || current.Asked != pair.Value) Write(firmware, pair.Key, pair.Value);
-            _sinceCheck = 0;
+            if (wanted.GpuMhz == _cardMhz || _cardRefuses && wanted.GpuMhz > 0) return;
+            if (!_meter.LimitMhz(wanted.GpuMhz) && wanted.GpuMhz > 0)
+            {
+                _cardRefuses = true;
+                if (_optimizer != null) _optimizer.CardRefuses = true;
+                _cardMhz = 0;
+                return;
+            }
+            _cardMhz = wanted.GpuMhz;
+        }
+
+        private void Take(Dictionary<PowerLimit, int> power, PowerLimit limit, int steps)
+        {
+            if (steps > 0 && power.TryGetValue(limit, out int watts)) power[limit] = _ranges.First(r => r.Limit == limit).Snap(watts - steps * CutWatts);
         }
 
         private void Write(IFirmware firmware, PowerLimit limit, int value)
@@ -255,7 +545,7 @@ namespace LenovoPowerSwitch
             return new AppliedPower { Limit = limit, Asked = asked, Read = read == 0 && asked != 0 ? null : read }; // 0: this one cannot be read
         }
 
-        /// <summary>Lenovo Vantage may change the limits: they are read again from time to time, and sent again if needed.</summary>
+        /// <summary>Lenovo Vantage may change the limits and the fan table: they are read again from time to time, and sent again if needed.</summary>
         private void CheckPower(IFirmware firmware)
         {
             _sinceCheck = 0;
@@ -265,48 +555,98 @@ namespace LenovoPowerSwitch
                 if (now.Refused) Write(firmware, power.Limit, power.Asked);
                 else _power[power.Limit] = now;
             }
+            if (_cap == CapState.Locked && !Has(firmware, _table))
+            {
+                _table = null;
+                UseTable(firmware);
+            }
         }
 
-        /// <returns>What the processor has to do: the graphics card gives half of its range first, and the rest last.</returns>
-        private FanDuty StepGpu(IFirmware firmware, Status status)
+        // ---- Games
+
+        /// <summary>Uses what is known about the game in front, until it is closed.</summary>
+        private void FollowGame(bool playing)
         {
-            // Measuring keeps the card awake: only while it is warm, so already in use.
-            if (status.Gpu >= GpuAwakeCelsius) status.GpuWatts = _meter.ReadWatts();
-            else _meter.Rest();
-            bool busy = status.GpuWatts.HasValue ? status.GpuWatts >= 30 : status.Gpu >= 60;
-            // The processor is normally the hotter one. Far hotter, it is what makes the fans run.
-            double lead = (status.Gpu ?? 0) - status.Cpu.Value;
-            _gpuLead = _gpuLead + 0.1 * (lead - _gpuLead) ?? lead;
-            _gpuBlamed = busy && _gpuLead > (_gpuBlamed ? -20 : -15);
-            _gpu.Add(status.Fan.Value, status.Gpu, status.GpuWatts, busy, _gpuBlamed, _governor.HeldByFan, _governor.Exhausted);
-            if (_power[PowerLimit.GpuPower].Asked != _gpu.Limit) Write(firmware, PowerLimit.GpuPower, _gpu.Limit);
-            if (!_gpuBlamed || _gpu.AtLowest) return FanDuty.Watch;
-            return !_gpu.GaveItsShare ? FanDuty.Release : _governor.Exhausted ? FanDuty.Hold : FanDuty.Watch;
+            var before = _profile;
+            if (playing && _profile?.Game != _game.Name)
+            {
+                var known = GameProfile.Load(_games, _game.Name);
+                if (known != null || _profile == null || !_watch.IsOpen(_profile.Game)) _profile = known;
+            }
+            else if (!playing && _profile != null && !_watch.IsOpen(_profile.Game)) _profile = null;
+            if (_profile != before) Forget();
+        }
+
+        private void Learn(IFirmware firmware, Status status, bool playing)
+        {
+            if (_optimizer == null)
+            {
+                _waits = true;
+                if (!playing) return;
+                // Not a program only passed through on the way back to the game.
+                _seen = _candidate == _game.Name ? _seen + 1 : 1;
+                _candidate = _game.Name;
+                if (_seen < 5) return;
+                _student = _game.Name;
+                _profile = GameProfile.Load(_games, _student) ?? new GameProfile(_student);
+                _optimizer = new Optimizer(_profile, _ranges, PowerPlan.For(_file.Target, _ranges), Limits, _file.Target.FanLevel, TooFast) { CardRefuses = _cardRefuses };
+                return;
+            }
+            _waits = !playing || _game.Name != _student;
+            if (_waits)
+            {
+                _optimizer.Interrupt();
+                if (_watch.IsOpen(_student)) return;
+                _message = "Le jeu s'est fermé avant la fin. Relance-le et clique sur Optimiser.";
+                _profile = null;
+                StopOptimising();
+                return;
+            }
+            bool goesOn = _optimizer.Add(new Sample { Fps = _game.Fps, Cpu = status.Cpu.Value, Gpu = status.Gpu ?? 0, Fan = status.Fan.Value, GpuMhz = status.GpuMhz });
+            _profile = _optimizer.Profile;
+            _cardRefuses |= _optimizer.CardRefuses;
+            if (goesOn) return;
+            _message = _optimizer.Message;
+            StopOptimising();
+            _profile.Save(_games);
+            var result = Result;
+            Finished = _message ?? _profile.Game + " : " + Math.Round(result.Fps) + " FPS à " + SwitchForm.Rpm(result.Rpm) + ".";
         }
 
         public TargetStatus Describe(Status status)
         {
             if (!Active) return null;
-            var result = new TargetStatus { Target = _file.Target, Paused = _paused, Power = _power.Values.ToArray() };
-            if (_governor == null) return result;
-            result.TargetRpm = _ladder[_file.Target.FanLevel - 1];
-            result.LimitMhz = _applied;
-            result.Mhz = status.Mhz;
-            result.Constraint = _governor.Constraint;
-            result.Ceiling = _governor.Ceiling;
-            result.CannotHold = _governor.CannotHold;
-            result.GpuMaxWatts = _gpu?.Max;
-            result.GpuLimitWatts = _gpu?.Limit;
-            result.GpuWatts = status.GpuWatts;
-            result.GpuHeldByTemperature = _gpu?.HeldByTemperature == true;
+            var result = new TargetStatus { Target = _file.Target, Paused = _paused, Power = _power.Values.ToArray(), Message = _message };
+            if (_paused) return result;
+            var current = Current;
+            result.Target.Power = current.Power;
+            result.Target.GpuMhz = current.GpuMhz;
+            result.Cap = _cap;
+            result.CardRefuses = _cardRefuses;
+            result.Game = _profile?.Game ?? _game.Name;
+            result.Fps = _game.Fps;
+            result.Learning = Learning;
+            if (_optimizer != null)
+            {
+                result.Step = _optimizer.Step;
+                result.Progress = _optimizer.Progress;
+                result.SecondsLeft = _optimizer.SecondsLeft;
+            }
+            result.WaitsForGame = Learning && _waits;
+            if (Learning) return result;
+            result.GpuMhzNow = _gpuHeat.Cut > 0 ? _cardMhz : 0;
+            result.GpuWattsLess = PowerPlan.GraphicsCard.Max(limit => Less(current, limit));
+            result.CpuWattsLess = PowerPlan.Processor.Max(limit => Less(current, limit));
+            result.CannotHold = _gpuHeat.Exhausted || _cpuHeat.Exhausted;
+            if (_profile == null) return result;
+            result.Profile = _profile;
+            result.Result = Result;
+            result.Exact = _profile.Results.ContainsKey(_file.Target.FanLevel);
             return result;
         }
 
-        private void Apply(uint mhz)
-        {
-            _cap.Set(mhz);
-            _applied = mhz;
-        }
+        private int Less(Settings settings, PowerLimit limit) =>
+            settings.Power.TryGetValue(limit, out int wanted) && _power.TryGetValue(limit, out var now) ? Math.Max(0, wanted - now.Asked) : 0;
 
         private void Save(TargetState state)
         {

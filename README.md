@@ -16,43 +16,35 @@ L'icône est grise si le mode est illisible, ou personnalisé par un autre logic
 - L'icône suit aussi les changements faits avec Fn+Q ou Lenovo Vantage, en 2 secondes environ.
 - Comme dans Lenovo Vantage, le mode Performance n'est proposé que sur secteur.
 
-## Sur mesure
-
-À droite de la fenêtre, ou dans le menu du clic droit : une vitesse de ventilateur et une température maximale du processeur, tenues toutes les deux. Cela marche dans les trois modes, et chaque mode garde ses propres réglages. Le programme baisse ou relève la fréquence maximale du processeur, par pas de 0,1 GHz, pour garder la meilleure vitesse possible. La fenêtre indique la limite en place et ce qui l'impose.
-
-- **Ventilateur** : il tourne au moins à la vitesse choisie. S'il accélère, le processeur est ralenti jusqu'à ce qu'il revienne. Si c'est la carte graphique qui chauffe, cela peut ne pas suffire : la fenêtre le dit.
-- **Puissance** : celle du mode en cours. Le PC ne laisse régler son ventilateur que dans son mode « personnalisé » : le programme y passe et lui donne les limites de puissance du mode choisi.
-- **Arrêter** : bouton « Désactiver », ou n'importe lequel des trois modes, ou Fn+Q. Sur batterie, le réglage est en pause.
-
 ## Perso
 
-Un quatrième mode, avec tes propres puissances. « Copier » reprend celles d'ECO, d'Équilibré ou de Performance, puis chaque curseur se règle dans la plage que le PC autorise :
+Un quatrième mode, avec une seule cible : la vitesse du ventilateur.
 
-- **Carte graphique** : puissance, température maximale, Dynamic Boost, marge sur secteur, puissance cédée au processeur.
-- **Processeur** : puissance en jeu (quand la carte graphique travaille), seul, en pointe et en pic.
+- **Ventilateur** : il garde la vitesse choisie. Il dépend des températures : quand la carte graphique ou le processeur approche de celle qui le ferait accélérer, le programme lui donne un peu moins de puissance, puis la rend dès que possible. La fenêtre dit ce qui est ralenti.
+- **Jamais plus de 3 700 tr/min** : le plafond est écrit dans le PC, puis relu. Si le Legion le refuse, la fenêtre le dit, et le programme reste en dessous en baissant la puissance.
+- **Copier** : reprend les puissances d'ECO, d'Équilibré ou de Performance. Chaque curseur se règle ensuite dans la plage que le PC autorise. « ≠ » à côté d'une valeur : le PC en garde une autre, sans doute à cause de Lenovo Vantage.
 
-Le programme tient aussi la vitesse du ventilateur en jeu. S'il accélère trop, la carte graphique perd jusqu'à la moitié de sa marge, par pas de 5 W. Ensuite le processeur ralentit, et la carte graphique ne descend au minimum qu'en dernier. La puissance remonte quand le ventilateur le permet, sans dépasser ton réglage.
+ECO, Équilibré et Performance restent les modes d'usine. La fenêtre montre leurs valeurs.
 
-Le bouton « Copier » d'un mode prend sa couleur quand toutes les puissances sont celles de ce mode. Perso peut quand même être plus lent que le mode d'origine : il tient aussi le ventilateur et la température du processeur.
+## Optimiser
 
-« OK » à côté d'une valeur : le PC l'a gardée. « ≠ » : il en garde une autre. Lenovo Vantage peut les changer : ferme-le dans ce cas.
+Le programme cherche le plus de FPS pour le ventilateur choisi, dans ton jeu.
 
-## ECO Test
+1. Dans le jeu, enlève V-Sync et la limite de FPS, et reste sur une scène fixe.
+2. Dans Perso, choisis le ventilateur, puis clique sur « Optimiser ».
+3. Reviens dans le jeu et n'y touche plus. Une notification annonce la fin, après 15 à 20 minutes environ.
 
-Un mode temporaire, pour savoir si le PC garde la ventilation d'ECO quand on change d'autres réglages. Pendant un jeu, sur une scène fixe, le programme mesure ce que le PC fait vraiment : watts, fréquences, FPS, températures, ventilateur.
+Il change un réglage à la fois et mesure son effet sur les FPS et la température : ces effets s'affichent à côté des curseurs. Il en déduit les meilleures valeurs, les essaie jusqu'à ce que les températures soient stables, corrige, et recommence. Si tu quittes le jeu, il attend.
 
-1. Dans le jeu, désactive V-Sync et la limite de FPS.
-2. Choisis « ECO Test », lance un test, puis reviens tout de suite dans le jeu.
-3. À la notification, clique sur « Copier le résultat ».
-
-Le test 1 (puissance) demande une scène lourde, sous 55 FPS. Le test 2 (limiteur à 60 FPS) demande une scène légère, et arrête les services Lenovo Vantage et Legion Zone pendant une minute environ. Le ventilateur ne reçoit que sa table d'usine. À la fin, le PC revient en ECO avec ses valeurs d'usine. Après un plantage, elles sont remises au démarrage suivant.
+Le résultat est enregistré pour ce jeu et ce ventilateur. Il revient tout seul quand le jeu est au premier plan. Avec un autre ventilateur, une nouvelle optimisation est plus courte. Pas assez de FPS ? Monte le ventilateur, ou baisse la qualité graphique et optimise de nouveau.
 
 ## Sécurités
 
-- Le programme ne peut pas ralentir le ventilateur sous la courbe d'usine : la table envoyée est toujours au moins égale à celle d'usine. Si le programme plante, le PC accélère donc son ventilateur tout seul quand il chauffe.
-- Sans température ou sans vitesse de ventilateur pendant 5 secondes, ou si le ventilateur ne suit pas, il s'arrête et remet le mode normal.
-- L'ancienne limite du processeur est sauvegardée avant tout changement, puis remise à l'arrêt, à la désinstallation, ou au démarrage suivant après un plantage.
-- Si le PC s'éteint dans la minute qui suit l'activation, le réglage n'est pas repris au démarrage.
+- La table du ventilateur ne descend jamais sous la courbe d'usine, sauf pour le plafond, qui ne change que ses deux derniers paliers. Le PC accélère donc son ventilateur tout seul quand il chauffe, jusqu'au plafond s'il y en a un.
+- Avec le plafond, le programme surveille la chaleur : il baisse les puissances, et rend la courbe d'usine si cela ne suffit pas.
+- Si le programme est arrêté de force, une deuxième copie, qui ne fait qu'attendre, remet la courbe et le mode d'usine.
+- Sans température ou sans vitesse de ventilateur pendant 5 secondes, ou si le ventilateur ne suit pas, Perso s'arrête et remet le mode d'usine.
+- Si le PC s'éteint pendant une optimisation ou dans la minute qui suit un changement, Perso n'est pas repris au démarrage.
 
 Seulement sur les Legion Pro 5 16ARX8 (82WM) et Legion Pro 7 16ARX8H (82WS) : une table de ventilation mal comprise par le PC peut l'éteindre, et seul le format de ces modèles est [documenté par LenovoLegionLinux](https://github.com/johnfanv2/LenovoLegionLinux/blob/main/docs/FEATURES_AND_TESTING.md).
 
