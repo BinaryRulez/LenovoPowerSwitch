@@ -74,6 +74,11 @@ namespace LenovoPowerSwitch
             return new HeatLimits { Cpu = Of(4, HardCpu), Gpu = Of(5, HardGpu) };
         }
 
+        /// <param name="celsius">Neither chip above this; 0 for no such limit.</param>
+        public HeatLimits AtMost(int celsius) => celsius == 0 ? this : new HeatLimits { Cpu = Math.Min(Cpu, celsius), Gpu = Math.Min(Gpu, celsius) };
+
+        public bool Allow(double cpu, double gpu) => cpu <= Cpu + 0.5 && gpu <= Gpu + 0.5;
+
         /// <summary>Clearly faster than a fan level: 40 % of the way to the next one.</summary>
         public static double TooFast(int[] ladder, int level) =>
             level < ladder.Length ? ladder[level - 1] + 0.4 * (ladder[level] - ladder[level - 1]) : double.MaxValue;

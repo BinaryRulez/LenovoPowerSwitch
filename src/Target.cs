@@ -19,6 +19,12 @@ namespace LenovoPowerSwitch
         public int FanLevel;
         /// <summary>The fans must never go above FanTable.CapLevel, even when the PC gets hot.</summary>
         public bool Capped;
+        /// <summary>Neither chip should get hotter, when LimitsHeat is set.</summary>
+        public int MaxCelsius;
+        public bool LimitsHeat;
+
+        /// <summary>0 for no limit.</summary>
+        public int Most => LimitsHeat ? MaxCelsius : 0;
 
         public Target Checked() => new Target
         {
@@ -27,9 +33,11 @@ namespace LenovoPowerSwitch
             GpuMhz = GpuMhz <= 0 ? 0 : Math.Max(LowestGpuMhz, GpuMhz),
             FanLevel = Math.Max(1, Math.Min(Capped ? FanTable.CapLevel : FanTable.Levels, FanLevel)),
             Capped = Capped,
+            MaxCelsius = MaxCelsius == 0 ? 80 : Math.Max(LowestCelsius, Math.Min(HeatLimits.HardCpu, MaxCelsius)),
+            LimitsHeat = LimitsHeat,
         };
 
-        public const int LowestGpuMhz = 900;
+        public const int LowestGpuMhz = 900, LowestCelsius = 60;
     }
 
     internal static class FanTable
@@ -106,6 +114,8 @@ namespace LenovoPowerSwitch
             if (values.TryGetValue("copied", out text) && Enum.TryParse(text, out PowerMode copied)) _target.Copied = copied;
             if (values.TryGetValue("gpu-mhz", out text) && int.TryParse(text, out int mhz)) _target.GpuMhz = mhz;
             _target.Capped = values.TryGetValue("capped", out text) && text == "1";
+            if (values.TryGetValue("max-celsius", out text) && int.TryParse(text, out int celsius)) _target.MaxCelsius = celsius;
+            _target.LimitsHeat = values.TryGetValue("limits-heat", out text) && text == "1";
             var power = new Dictionary<PowerLimit, int>();
             foreach (var limit in PowerPlan.Adjustable)
                 if (values.TryGetValue("power." + limit, out text) && int.TryParse(text, out int value)) power[limit] = value;
@@ -117,8 +127,8 @@ namespace LenovoPowerSwitch
 
         public void Save()
         {
-            string text = string.Format(CultureInfo.InvariantCulture, "mode=Custom\r\nstate={0}\r\nfan.Custom={1}\r\ncopied={2}\r\ngpu-mhz={3}\r\ncapped={4}\r\n",
-                State, _target.FanLevel, _target.Copied, _target.GpuMhz, _target.Capped ? 1 : 0);
+            string text = string.Format(CultureInfo.InvariantCulture, "mode=Custom\r\nstate={0}\r\nfan.Custom={1}\r\ncopied={2}\r\ngpu-mhz={3}\r\ncapped={4}\r\nmax-celsius={5}\r\nlimits-heat={6}\r\n",
+                State, _target.FanLevel, _target.Copied, _target.GpuMhz, _target.Capped ? 1 : 0, _target.MaxCelsius, _target.LimitsHeat ? 1 : 0);
             if (_target.Power != null) text += string.Concat(_target.Power.Select(p => string.Format(CultureInfo.InvariantCulture, "power.{0}={1}\r\n", p.Key, p.Value)));
             // Written through to the disk: "Trying" must survive a sudden power off.
             using (var stream = new FileStream(_path, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))

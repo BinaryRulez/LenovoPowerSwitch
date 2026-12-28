@@ -154,7 +154,7 @@ namespace LenovoPowerSwitch
             Controls.Add(_history);
         }
 
-        private const int PanelWidth = 500, PanelHeight = 626, HistoryWidth = 316;
+        private const int PanelWidth = 500, PanelHeight = 654, HistoryWidth = 316;
 
         private Label AddReading(string title, int column, int y)
         {
@@ -191,7 +191,7 @@ namespace LenovoPowerSwitch
                 bool onMains = button.Mode >= PowerMode.Performance;
                 button.Active = button.Mode == status.ShownMode;
                 button.Enabled = status.Error == null && (!onMains || status.PluggedIn);
-                button.Detail = button.Active && button.Mode == PowerMode.Custom ? "Ventilateur " + Rpm(status.FanLadder[status.Target.Level - 1]) + (status.Target.Result != null ? ", réglages du jeu" : "") : null;
+                button.Detail = button.Active && button.Mode == PowerMode.Custom ? "Ventilateur " + Rpm(status.FanLadder[status.Target.Level - 1]) + (status.Target.Most > 0 ? ", " + status.Target.Most + " °C max" : "") + (status.Target.Result != null ? ", réglé pour le jeu" : "") : null;
             }
             _cpu.Text = Degrees(status.Cpu);
             _gpu.Text = Degrees(status.Gpu);

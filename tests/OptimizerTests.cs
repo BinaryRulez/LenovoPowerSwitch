@@ -11,10 +11,13 @@ namespace LenovoPowerSwitch.Tests
         public OptimizerTests(ITestOutputHelper output) : base(output) { }
 
         /// <returns>Seconds taken.</returns>
-        private int Learn(int level, bool capped = false)
+        private int Learn(int level, bool capped = false, int most = 0)
         {
             Pc.Game = Pc.Game ?? Witcher;
-            Control.Start(Pc, Perso(level, capped: capped));
+            var wanted = Perso(level, capped: capped);
+            wanted.LimitsHeat = most > 0;
+            wanted.MaxCelsius = most;
+            Control.Start(Pc, wanted);
             Control.Optimise();
             int seconds = 0;
             double progress = 0;
@@ -35,9 +38,9 @@ namespace LenovoPowerSwitch.Tests
         }
 
         /// <summary>The most FPS that this simulated PC can give for a fan level, all combinations tried.</summary>
-        private double Possible(int level)
+        private double Possible(int level, int most = 0)
         {
-            var limits = HeatLimits.For(Pc.ReadFanCurves(), level);
+            var limits = HeatLimits.For(Pc.ReadFanCurves(), level).AtMost(most);
             double fans = Math.Pow(3700.0 / SimulatedLegion.Ladder[level - 1], 0.35), best = 0;
             for (double cpu = 30; cpu <= 60; cpu++)
                 for (double gpu = 20; gpu < 110; gpu += 0.5)
@@ -147,7 +150,7 @@ namespace LenovoPowerSwitch.Tests
             Run(2);
             Assert.Equal(41, Pc.Limits[PowerLimit.CpuInGame]);
             Assert.Equal(0, Now.Result.Fps);
-            Assert.Equal(41, GameProfile.Load(Games, Witcher).Results[8].Power[PowerLimit.CpuInGame]);
+            Assert.Equal(41, GameProfile.Load(Games, Witcher).Results[new Goal(8, 0)].Power[PowerLimit.CpuInGame]);
             Pc.Game = null;
             Pc.GameClosed = true;
             Run(3);
@@ -229,7 +232,7 @@ namespace LenovoPowerSwitch.Tests
             Learn(level, capped);
             Assert.True(Now.Raised && Now.Exact);
             Assert.Null(Now.Message);
-            Assert.Contains("impossible. Le mieux", Control.Finished);
+            Assert.Contains("impossible dans ce jeu. Le mieux", Control.Finished);
             var result = Now.Result;
             int held = Now.Level;
             Output.WriteLine($"level {held}, possible {Possible(held):0.0}, found {result.Fps:0.0}");
@@ -248,7 +251,101 @@ namespace LenovoPowerSwitch.Tests
             // Known again the next time.
             var saved = GameProfile.Load(Games, Witcher);
             Assert.Equal(held, saved.Lowest);
-            Assert.Equal(result.Fps, saved.For(level).Fps, 2);
+            Assert.Equal(result.Fps, saved.For(new Goal(level, 0)).Fps, 2);
+        }
+
+        [Theory]
+        [InlineData(10, 1, 25, 75)]
+        [InlineData(10, 0.6, 25, 80)]
+        [InlineData(10, 0.5, 30, 80)]
+        [InlineData(8, 0.6, 30, 80)]
+        public void Respects_a_temperature_and_tells_its_price(int level, double quality, double room, int most)
+        {
+            Pc.Quality = quality;
+            Pc.Room = room;
+            Learn(level);
+            double free = Now.Result.Fps;
+            Output.WriteLine($"free {free:0.0} FPS, {Now.Result.Cpu:0} and {Now.Result.Gpu:0} °C");
+            var target = Now.Target;
+            target.MaxCelsius = most;
+            Control.Start(Pc, target, false);
+            Run(1);
+            Assert.False(Now.CoolTried);
+            Assert.Equal(free, Now.FreeFps.Value, 1);
+            double expected = Now.CoolFps.Value;
+
+            // Without a new optimisation, the power is only reduced.
+            target.LimitsHeat = true;
+            Control.Start(Pc, target, false);
+            Run(900);
+            int hot = 0;
+            Run(900, () => hot += Pc.Cpu > most + 2 || Pc.Gpu > most + 2 ? 1 : 0);
+            Assert.InRange(hot, 0, 90);
+
+            int seconds = Learn(level, false, most);
+            var result = Now.Result;
+            Output.WriteLine($"{most} °C: expected {expected:0.0}, found {result.Fps:0.0}, possible {Possible(level, most):0.0}, {result.Cpu:0} and {result.Gpu:0} °C, {seconds} s");
+            Assert.True(Now.Exact && Now.CoolTried && !Now.HeatRaised);
+            Assert.InRange(result.Fps, 0.93 * Possible(level, most), 1.03 * Possible(level, most));
+            Assert.InRange(Math.Max(result.Cpu, result.Gpu), 50, most + 0.5);
+            Assert.InRange(expected, 0.9 * result.Fps, 1.1 * result.Fps);
+            hot = 0;
+            Run(1200, () => hot += Pc.Cpu > most + 2 || Pc.Gpu > most + 2 ? 1 : 0);
+            Assert.InRange(hot, 0, 90);
+            Assert.Equal(most, Results.Entries[0].Goal.Most);
+
+            target.LimitsHeat = false;
+            Control.Start(Pc, target, false);
+            Assert.Equal(free, Now.Result.Fps, 2);
+            Control.Reuse(Pc, Results.Entries[0].Date);
+            Assert.Equal((true, most), (Now.Target.LimitsHeat, Now.Target.MaxCelsius));
+            Assert.Equal(result.Fps, Now.Result.Fps, 2);
+        }
+
+        [Fact]
+        public void An_impossible_temperature_keeps_the_fan_and_the_most_fps()
+        {
+            Pc.Room = 40;
+            Learn(8, true, 62);
+            Assert.True(Now.HeatRaised);
+            Assert.False(Now.Raised);
+            Output.WriteLine($"{Now.Most} °C, {Now.Result.Cpu:0} and {Now.Result.Gpu:0} °C");
+            Assert.Contains("62 °C : impossible dans ce jeu. Le mieux", Control.Finished);
+            Assert.InRange(Now.Result.Fps, 0.93 * Possible(8, Now.Most), 1.03 * Possible(8, Now.Most));
+            int most = Now.Most;
+            double fps = Now.Result.Fps, mean = 0;
+            Run(1200, () => mean += Pc.Fps / 1200);
+            Assert.True(mean > 0.95 * fps, mean + " FPS");
+            var saved = GameProfile.Load(Games, Witcher);
+            Assert.Equal(most, saved.Results[new Goal(8, 62)].Held);
+            Assert.Equal(new Goal(8, 62), Results.Entries[0].Goal);
+        }
+
+        [Fact]
+        public void An_impossible_temperature_does_not_waste_fps_without_optimising()
+        {
+            Pc.Game = Witcher;
+            Pc.Room = 40;
+            var target = Perso(8, PowerMode.Eco);
+            target.LimitsHeat = true;
+            target.MaxCelsius = 60;
+            Control.Start(Pc, target);
+            Run(2400);
+            Assert.True(Now.HeatRaised && !Now.Raised);
+            Output.WriteLine($"{Now.Most} °C, {Pc.Fps:0} FPS");
+            Assert.True(Pc.Rpm <= 3800);
+        }
+
+        [Fact]
+        public void The_temperature_is_saved()
+        {
+            var target = Perso(8);
+            target.LimitsHeat = true;
+            target.MaxCelsius = 77;
+            Control.Start(Pc, target);
+            var saved = new TargetFile(FilePath).Target;
+            Assert.Equal((true, 77), (saved.LimitsHeat, saved.MaxCelsius));
+            Assert.Equal((false, 80), (new Target().Checked().LimitsHeat, new Target().Checked().MaxCelsius));
         }
 
         [Fact]
@@ -256,7 +353,7 @@ namespace LenovoPowerSwitch.Tests
         {
             Learn(8, true);
             Learn(6);
-            Assert.Equal(new[] { 6, 8 }, Results.Entries.Select(e => e.Level));
+            Assert.Equal(new[] { 6, 8 }, Results.Entries.Select(e => e.Goal.Level));
             var first = Results.Entries[1];
             Assert.False(first.Same(Witcher, Now.Result));
             Results.Rename(first.Date, " Novigrad ; é=1 ");
@@ -264,7 +361,7 @@ namespace LenovoPowerSwitch.Tests
             Control = NewControl();
             Assert.Null(Control.Recover(Pc, true));
             first = Results.Entries[1];
-            Assert.Equal(("Novigrad ; é=1", Witcher, 8), (first.Name, first.Game, first.Level));
+            Assert.Equal(("Novigrad ; é=1", Witcher, 8), (first.Name, first.Game, first.Goal.Level));
 
             Control.Reuse(Pc, first.Date);
             Run(5);
@@ -283,15 +380,15 @@ namespace LenovoPowerSwitch.Tests
         {
             Learn(8);
             var profile = Now.Profile;
-            profile.Results[6] = new HeldResult { Fps = 25, Rpm = 3450, Cpu = 70, Gpu = 64, GpuMhz = 1170, Power = Now.Result.Power }; // 1.5.1 on a real one
+            profile.Results[new Goal(6, 0)] = new HeldResult { Fps = 25, Rpm = 3450, Cpu = 70, Gpu = 64, GpuMhz = 1170, Power = Now.Result.Power }; // 1.5.1 on a real one
             profile.Save(Games);
             Control.Stop(Pc, true);
             File.Delete(Path.Combine(Folder, "historique.txt"));
             Control = NewControl();
             Control.Recover(Pc, true);
-            Assert.Equal(new[] { 7, 8 }, Results.Entries.Select(e => e.Level).OrderBy(l => l));
+            Assert.Equal(new[] { 7, 8 }, Results.Entries.Select(e => e.Goal.Level).OrderBy(l => l));
             Assert.Equal(2, Results.Entries.Select(e => e.Date).Distinct().Count());
-            var slow = Results.Entries.Single(e => e.Level == 7);
+            var slow = Results.Entries.Single(e => e.Goal.Level == 7);
             Control.Reuse(Pc, slow.Date);
             Run(5);
             Assert.True(slow.Same(Witcher, Now.Result));
@@ -302,7 +399,7 @@ namespace LenovoPowerSwitch.Tests
         {
             Learn(8);
             var profile = Now.Profile;
-            profile.Results[6] = new HeldResult { Fps = 25, Rpm = 3450, Cpu = 70, Gpu = 64, GpuMhz = 1170, Power = Now.Result.Power };
+            profile.Results[new Goal(6, 0)] = new HeldResult { Fps = 25, Rpm = 3450, Cpu = 70, Gpu = 64, GpuMhz = 1170, Power = Now.Result.Power };
             profile.Save(Games);
             Control.Suspend(Pc, true);
             Control = NewControl();

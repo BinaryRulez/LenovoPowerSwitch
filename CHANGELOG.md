@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0] - 2026-12-28
+
+- Température maximale en option, à cocher dans Perso : ni le processeur ni la carte graphique ne doivent la dépasser. « Optimiser » cherche alors le plus de FPS avec ce ventilateur et cette température.
+- Son prix en FPS s'affiche à côté, estimé avant tout essai quand le jeu a déjà été optimisé, puis mesuré.
+- Température impossible dans le jeu : il trouve la plus basse que le PC tient, puis le plus de FPS.
+- L'historique affiche les températures mesurées et la température choisie.
+
 ## [1.6.0] - 2026-12-28
 
 - Historique des optimisations, à droite de la fenêtre : jeu, date, FPS et ventilateur de chacune. Chaque optimisation peut recevoir un nom et être remise en marche en un clic.

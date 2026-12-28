@@ -49,6 +49,33 @@ namespace LenovoPowerSwitch
         public double Cpu, Gpu;
     }
 
+    /// <summary>What a result was looked for.</summary>
+    internal struct Goal : IEquatable<Goal>
+    {
+        public readonly int Level;
+        /// <summary>The highest temperature wanted; 0 for no limit.</summary>
+        public readonly int Most;
+
+        public Goal(int level, int most)
+        {
+            Level = level;
+            Most = most;
+        }
+
+        public bool Equals(Goal other) => Level == other.Level && Most == other.Most;
+        public override bool Equals(object other) => other is Goal goal && Equals(goal);
+        public override int GetHashCode() => 100 * Level + Most;
+
+        /// <summary>"8", or "8:80" with a temperature.</summary>
+        public override string ToString() => Level + (Most > 0 ? ":" + Most : "");
+
+        public static Goal Parse(string text)
+        {
+            var parts = text.Split(':');
+            return new Goal(Math.Max(1, Math.Min(FanTable.Levels, int.Parse(parts[0]))), parts.Length > 1 ? int.Parse(parts[1]) : 0);
+        }
+    }
+
     /// <summary>Settings held until the temperatures were stable.</summary>
     internal sealed class HeldResult
     {
@@ -57,6 +84,8 @@ namespace LenovoPowerSwitch
         public double Fps;
         public double Cpu, Gpu;
         public int Rpm;
+        /// <summary>The highest temperature allowed: above the one of the goal when that one was impossible; 0 for no limit.</summary>
+        public int Held;
         /// <summary>The settings to apply. Power is never null.</summary>
         public Dictionary<PowerLimit, int> Power;
         public int GpuMhz;
@@ -65,16 +94,17 @@ namespace LenovoPowerSwitch
         public IEnumerable<string> Fields()
         {
             string Text(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
-            return new[] { Text(Fps), Rpm.ToString(CultureInfo.InvariantCulture), Text(Cpu), Text(Gpu), GpuMhz.ToString(CultureInfo.InvariantCulture) }.Concat(Power.Select(p => p.Key + ":" + p.Value));
+            return new[] { Text(Fps), Rpm.ToString(CultureInfo.InvariantCulture), Text(Cpu), Text(Gpu), GpuMhz.ToString(CultureInfo.InvariantCulture) + (Held > 0 ? ":" + Held : "") }.Concat(Power.Select(p => p.Key + ":" + p.Value));
         }
 
         /// <param name="first">Where the fields start.</param>
         public static HeldResult Parse(string[] parts, int first)
         {
             double Number(int i) => double.Parse(parts[first + i], CultureInfo.InvariantCulture);
+            var clock = parts[first + 4].Split(':');
             return new HeldResult
             {
-                Fps = Number(0), Rpm = int.Parse(parts[first + 1]), Cpu = Number(2), Gpu = Number(3), GpuMhz = int.Parse(parts[first + 4]),
+                Fps = Number(0), Rpm = int.Parse(parts[first + 1]), Cpu = Number(2), Gpu = Number(3), GpuMhz = int.Parse(clock[0]), Held = clock.Length > 1 ? int.Parse(clock[1]) : 0,
                 Power = parts.Skip(first + 5).Select(p => p.Split(':')).ToDictionary(p => (PowerLimit)Enum.Parse(typeof(PowerLimit), p[0]), p => int.Parse(p[1])),
             };
         }
@@ -94,7 +124,7 @@ namespace LenovoPowerSwitch
         /// <summary>For each knob, in growing order of its values. The starting value is one of them, with a share of 1.</summary>
         public readonly Dictionary<Knob, List<Trial>> Trials = new Dictionary<Knob, List<Trial>>();
         public readonly Dictionary<Knob, int> Start = new Dictionary<Knob, int>();
-        public readonly Dictionary<int, HeldResult> Results = new Dictionary<int, HeldResult>();
+        public readonly Dictionary<Goal, HeldResult> Results = new Dictionary<Goal, HeldResult>();
 
         /// <summary>The slowest fan level that this game allows, whatever the settings; 0 when none has failed.</summary>
         public int Lowest;
@@ -103,18 +133,27 @@ namespace LenovoPowerSwitch
 
         public bool Learnt => BaseFps > 0;
 
-        /// <summary>The settings for a fan level: its own, or the ones of a slower one, which are cool enough. Null for none.</summary>
-        public HeldResult For(int level)
+        /// <summary>
+        /// The settings for a goal: its own, or the ones of a slower fan, which are cool enough. For a temperature that was not
+        /// tried yet: the most FPS among the results that respect it, or else the ones without it, to be slowed down. Null for none.
+        /// </summary>
+        public HeldResult For(Goal goal)
         {
-            for (level = Math.Max(level, Lowest); level > 0; level--) if (Results.TryGetValue(level, out var result)) return result;
-            return null;
+            int level = Math.Max(goal.Level, Lowest);
+            if (Results.TryGetValue(new Goal(level, goal.Most), out var exact)) return exact;
+            if (goal.Most > 0)
+            {
+                var cool = Results.Where(p => p.Key.Level <= level && p.Value.Fps > 0 && Math.Max(p.Value.Cpu, p.Value.Gpu) <= goal.Most + 0.5).OrderByDescending(p => p.Value.Fps).ToArray();
+                if (cool.Length > 0) return cool[0].Value;
+            }
+            return Results.Where(p => p.Key.Level <= level).OrderBy(p => p.Key.Most > 0).ThenByDescending(p => p.Key.Level).Select(p => p.Value).FirstOrDefault();
         }
 
         /// <summary>The slower levels cannot be held: their settings would only waste FPS.</summary>
         public void Forbid(int belowLevel)
         {
             Lowest = belowLevel;
-            foreach (int level in Results.Keys.Where(l => l < belowLevel).ToArray()) Results.Remove(level);
+            foreach (var goal in Results.Keys.Where(g => g.Level < belowLevel).ToArray()) Results.Remove(goal);
         }
 
         /// <summary>The effect of any value between the ones tried.</summary>
@@ -178,7 +217,7 @@ namespace LenovoPowerSwitch
                                 .Select(p => new Trial { Value = int.Parse(p[0]), Share = Number(p[1]), Cpu = Number(p[2]), Gpu = Number(p[3]) }).ToList();
                             break;
                         case "level":
-                            profile.Results[int.Parse(parts[0])] = HeldResult.Parse(parts, 1);
+                            profile.Results[Goal.Parse(parts[0])] = HeldResult.Parse(parts, 1);
                             break;
                     }
                 }

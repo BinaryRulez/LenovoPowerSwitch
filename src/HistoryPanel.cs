@@ -9,7 +9,7 @@ namespace LenovoPowerSwitch
     /// <summary>At the far right of the window: every result of "Optimiser", which can be named and used again.</summary>
     internal sealed class HistoryPanel : Panel
     {
-        private const int CardHeight = 92, Gap = 8;
+        private const int CardHeight = 112, Gap = 8;
 
         private sealed class Card
         {
@@ -119,10 +119,12 @@ namespace LenovoPowerSwitch
                 string game = entry.Game.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? entry.Game.Substring(0, entry.Game.Length - 4) : entry.Game;
                 AddLabel(card, game + ", " + entry.Date.ToLocalTime().ToString("d MMM HH:mm", SwitchForm.French), _normal, SwitchForm.Muted, new Rectangle(Px(8), Px(36), left, Px(20)), ContentAlignment.TopLeft);
                 AddLabel(card, Math.Round(entry.Result.Fps) + " FPS", _strong, Color.White, new Rectangle(width - right - Px(8), Px(9), right, Px(22)), ContentAlignment.TopRight);
-                AddLabel(card, SwitchForm.Rpm(ladder[entry.Level - 1]), _normal, Color.White, new Rectangle(width - right - Px(8), Px(36), right, Px(20)), ContentAlignment.TopRight);
-                var use = new Button { FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Font = _normal, Bounds = new Rectangle(Px(8), Px(60), width - Px(16), Px(25)) };
+                AddLabel(card, SwitchForm.Rpm(ladder[entry.Goal.Level - 1]), _normal, Color.White, new Rectangle(width - right - Px(8), Px(36), right, Px(20)), ContentAlignment.TopRight);
+                AddLabel(card, "CPU " + Math.Round(entry.Result.Cpu) + " °C, GPU " + Math.Round(entry.Result.Gpu) + " °C", _normal, SwitchForm.Muted, new Rectangle(Px(8), Px(56), left, Px(20)), ContentAlignment.TopLeft);
+                if (entry.Goal.Most > 0) AddLabel(card, "max " + entry.Goal.Most + " °C", _normal, Color.White, new Rectangle(width - right - Px(8), Px(56), right, Px(20)), ContentAlignment.TopRight);
+                var use = new Button { FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Font = _normal, Bounds = new Rectangle(Px(8), Px(80), width - Px(16), Px(25)) };
                 use.FlatAppearance.BorderSize = 0;
-                _help.SetToolTip(use, "Reprend ces réglages et ce ventilateur dans " + game);
+                _help.SetToolTip(use, "Reprend ces réglages, ce ventilateur et cette température dans " + game);
                 use.Click += (s, e) =>
                 {
                     _asked = date;
