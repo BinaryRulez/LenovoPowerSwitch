@@ -400,7 +400,7 @@ namespace LenovoPowerSwitch
         {
             if (target.WaitsForGame) return "Mets le jeu au premier plan, sur une scène fixe." + (target.Progress > 0 ? "\n" + Math.Round(100 * target.Progress) + " % appris" : "\nEnlève V-Sync et la limite de FPS. Compte 20 min environ.");
             if (target.Learning)
-                return target.Step + "\n" + Math.Round(100 * target.Progress) + " % appris, encore " + Math.Max(1, Math.Round(target.SecondsLeft / 60.0)) + " min environ";
+                return target.Step + "\n" + Math.Round(100 * target.Progress) + " % appris, encore " + target.MinutesLeft + " min environ";
             if (target.Message != null) return target.Message;
             if (target.Result == null) return "Lance un jeu sur une scène fixe, puis clique sur Optimiser.\nLe programme cherche le plus de FPS pour ce ventilateur.";
             if (!target.Exact) return "Pas encore optimisé pour ce ventilateur. Clique sur Optimiser.\nEn attendant : réglages d'un ventilateur plus lent.";

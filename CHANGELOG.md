@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.1] - 2026-12-28
+
+- « Optimiser » affiche son avancement au-dessus du jeu, en haut à droite : étape, pourcentage, temps restant, FPS et ventilateur, puis le résultat pendant 30 secondes. Les clics passent au travers.
+- Une mise à jour ne peut plus couper une optimisation en cours.
+
 ## [1.5.0] - 2026-12-28
 
 - « Optimiser », dans Perso : le programme cherche le plus de FPS pour le ventilateur choisi. Il montre l'effet de chaque réglage sur les FPS et la température, et enregistre le résultat pour chaque jeu.
