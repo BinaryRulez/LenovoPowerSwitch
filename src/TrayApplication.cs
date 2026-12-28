@@ -34,7 +34,7 @@ namespace LenovoPowerSwitch
             _window.TargetRequested += (target, edited) => _monitor.Request(target, edited);
             _window.OptimiseRequested += start => _monitor.Optimise(start);
             _window.ReuseRequested += date => _monitor.Reuse(date);
-            _window.RenameRequested += (date, name) => _monitor.Rename(date, name);
+            _window.HistoryChanged += change => _monitor.Change(change);
             foreach (var mode in PowerModes.Choices)
             {
                 var item = new ToolStripMenuItem(mode.Name(), LetterIcon.CreateBitmap(mode.Color(), _menu.ImageScalingSize.Width), (s, e) => Select(mode));

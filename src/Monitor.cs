@@ -22,7 +22,7 @@ namespace LenovoPowerSwitch
         public int? GpuHighestMhz;
         /// <summary>Null when "Perso" is not in use.</summary>
         public TargetStatus Target;
-        /// <summary>The results of "Optimiser", the latest first.</summary>
+        /// <summary>The results of "Optimiser", the favourites first, then the latest.</summary>
         public HistoryEntry[] History = new HistoryEntry[0];
         /// <summary>For the user. Unknown when another program uses the custom mode.</summary>
         public PowerMode ShownMode => Mode != PowerMode.Custom ? Mode : Target != null && !Target.Paused ? PowerMode.Custom : PowerMode.Unknown;
@@ -44,7 +44,7 @@ namespace LenovoPowerSwitch
         private bool _edited;
         private bool? _optimise; // asked for, false to stop
         private DateTime? _reuse; // asked for: a result of the history
-        private readonly Queue<KeyValuePair<DateTime, string>> _names = new Queue<KeyValuePair<DateTime, string>>(); // to give to results of the history
+        private readonly Queue<Action<History>> _changes = new Queue<Action<History>>();
         private bool _guarded;
         private volatile bool _stop;
 
@@ -113,10 +113,10 @@ namespace LenovoPowerSwitch
             _wake.Set();
         }
 
-        /// <summary>Gives a name to a result of the history.</summary>
-        public void Rename(DateTime date, string name)
+        /// <summary>Changes the history: a name, a favourite, a removal.</summary>
+        public void Change(Action<History> change)
         {
-            lock (_gate) _names.Enqueue(new KeyValuePair<DateTime, string>(date, name));
+            lock (_gate) _changes.Enqueue(change);
             _wake.Set();
         }
 
@@ -168,7 +168,7 @@ namespace LenovoPowerSwitch
                     bool edited;
                     bool? optimise;
                     DateTime? reuse;
-                    KeyValuePair<DateTime, string>[] names;
+                    Action<History>[] changes;
                     lock (_gate)
                     {
                         mode = _mode;
@@ -176,15 +176,15 @@ namespace LenovoPowerSwitch
                         edited = _edited;
                         optimise = _optimise;
                         reuse = _reuse;
-                        names = _names.ToArray();
+                        changes = _changes.ToArray();
                         _mode = PowerMode.Unknown;
                         _target = null;
                         _optimise = null;
                         _reuse = null;
-                        _names.Clear();
+                        _changes.Clear();
                     }
                     string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué" : target.HasValue || reuse.HasValue ? "Perso non appliqué" : null;
-                    Quietly(() => { foreach (var pair in names) history.Rename(pair.Key, pair.Value); });
+                    foreach (var change in changes) Quietly(() => change(history));
                     try
                     {
                         if (firmware == null) firmware = new Firmware();
