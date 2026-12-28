@@ -377,7 +377,7 @@ namespace LenovoPowerSwitch
                 + "\nProcesseur : " + Join("", false, status.Mhz.HasValue ? SwitchForm.Ghz(status.Mhz.Value) : "", status.Mhz.HasValue, SwitchForm.Degrees(status.Cpu))
                 + "\n" + Slowed(target));
             bool refused = target.Power.Any(p => p.Refused);
-            SetText(_note, target.CannotHold ? "Trop chaud pour ce ventilateur, même au minimum. Monte-le, ou baisse la qualité graphique."
+            SetText(_note, target.CannotHold ? "Trop chaud, même au minimum. Baisse la qualité graphique."
                 : target.Cap == CapState.Refused ? "Le Legion refuse de bloquer son ventilateur. Le programme baisse la puissance pour rester en dessous."
                 : refused ? "≠ : le PC garde une autre valeur. Ferme Lenovo Vantage s'il est ouvert."
                 : target.CardRefuses ? "Le pilote NVIDIA refuse la limite de fréquence : elle n'est pas utilisée." : "");
@@ -396,15 +396,17 @@ namespace LenovoPowerSwitch
             return card + processor == "" ? "Rien n'est ralenti pour le ventilateur." : "Ralenti pour le ventilateur : " + card + (card != "" && processor != "" ? ", " : "") + processor + ".";
         }
 
-        private static string State(TargetStatus target)
+        private string State(TargetStatus target)
         {
             if (target.WaitsForGame) return "Mets le jeu au premier plan, sur une scène fixe." + (target.Progress > 0 ? "\n" + Math.Round(100 * target.Progress) + " % appris" : "\nEnlève V-Sync et la limite de FPS. Compte 20 min environ.");
             if (target.Learning)
                 return target.Step + "\n" + Math.Round(100 * target.Progress) + " % appris, encore " + target.MinutesLeft + " min environ";
             if (target.Message != null) return target.Message;
+            string raised = target.Raised ? SwitchForm.Rpm(_ladder[target.Target.FanLevel - 1]) + " : impossible dans ce jeu. " : "";
+            if (target.Raised && !target.Exact) return raised + "Perso vise " + SwitchForm.Rpm(_ladder[target.Level - 1]) + ".\nClique sur Optimiser pour avoir le plus de FPS.";
             if (target.Result == null) return "Lance un jeu sur une scène fixe, puis clique sur Optimiser.\nLe programme cherche le plus de FPS pour ce ventilateur.";
             if (!target.Exact) return "Pas encore optimisé pour ce ventilateur. Clique sur Optimiser.\nEn attendant : réglages d'un ventilateur plus lent.";
-            return target.Result.Fps == 0 ? "Réglages de ce jeu, modifiés à la main." : "Optimisé pour ce jeu : " + Fps(target.Result.Fps) + " à " + SwitchForm.Rpm(target.Result.Rpm)
+            return target.Result.Fps == 0 ? "Réglages de ce jeu, modifiés à la main." : (target.Raised ? raised + "Le mieux : " : "Optimisé pour ce jeu : ") + Fps(target.Result.Fps) + " à " + SwitchForm.Rpm(target.Result.Rpm)
                 + "\nCarte graphique " + Math.Round(target.Result.Gpu) + " °C, processeur " + Math.Round(target.Result.Cpu) + " °C pendant la mesure";
         }
 

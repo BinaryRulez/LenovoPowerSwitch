@@ -39,11 +39,13 @@ namespace LenovoPowerSwitch.Tests
         private bool Playing => Game != null;
 
         private double GpuAllowed => Math.Min(Limit(PowerLimit.GpuPower), 40 + Limit(PowerLimit.GpuOffsetOnMains)) + 0.4 * Limit(PowerLimit.GpuDynamicBoost) - 0.3 * Limit(PowerLimit.GpuToCpu);
-        private double GpuMhz => !Playing ? 300 : Math.Min(CardLimit > 0 && !IgnoresCardLimit ? CardLimit : 2400, 1730 * Math.Pow((GpuAllowed - 15) / 40, 0.35));
+        public double GpuMhz => !Playing ? 300 : Math.Min(CardLimit > 0 && !IgnoresCardLimit ? CardLimit : 2400, 1730 * Math.Pow((GpuAllowed - 15) / 40, 0.35));
         public double GpuWatts => Playing ? 15 + 40 * Math.Pow(GpuMhz / 1730, 1 / 0.35) : 8;
         public double CpuWatts => Playing ? Math.Min(CpuDemand, Math.Min(Limit(PowerLimit.CpuInGame), Limit(PowerLimit.CpuSustained))) : 10;
         public double Mhz => Math.Min(5100, 83 * CpuWatts);
         public double Fps => Math.Min(FpsCap, Math.Min(46 / Quality * Math.Pow(GpuMhz / 1730, 0.85), 60 * Math.Pow(Mhz / 2900, 0.8)));
+
+        public double FpsAt(double mhz) => 46 / Quality * Math.Pow(mhz / 1730, 0.85);
 
         public Status Second()
         {

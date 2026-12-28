@@ -164,10 +164,50 @@ namespace LenovoPowerSwitch.Tests
             Pc.Game = Witcher;
             Pc.Room = 45;
             Control.Start(Pc, Perso(2));
+            Run(1500);
+            Assert.True(Now.Raised);
+            Assert.False(Now.CannotHold);
+            Pc.Room = 75;
             bool said = false;
             Run(1500, () => said |= Now.CannotHold);
             Assert.True(said);
             Assert.True(Control.Active);
+        }
+
+        [Fact]
+        public void An_impossible_fan_does_not_waste_fps()
+        {
+            Pc.Game = Witcher;
+            Pc.Room = 40;
+            Control.Start(Pc, Perso(6, PowerMode.Eco, capped: true));
+            Run(1500);
+            Output.WriteLine($"level {Now.Level}, {Pc.Fps:0.0} FPS, {Pc.GpuMhz:0} MHz, {Pc.Cpu:0} and {Pc.Gpu:0} °C, {Pc.Rpm:0} rpm");
+            Assert.InRange(Now.Level, 7, 8);
+            double fps = 0;
+            Run(1200, () => fps += Pc.Fps / 1200);
+            Assert.True(fps > 1.1 * Pc.FpsAt(Target.LowestGpuMhz), fps + " FPS");
+            Assert.True(Pc.Rpm <= SimulatedLegion.Ladder[Now.Level - 1] + 100);
+            // Back to the speed asked for once the PC is cool.
+            Pc.Room = 20;
+            Pc.Game = null;
+            Run(600);
+            Assert.False(Now.Raised);
+        }
+
+        [Fact]
+        public void The_cap_comes_back_even_when_the_game_is_too_hot_for_the_speed_asked_for()
+        {
+            Pc.Game = Witcher;
+            Pc.Room = 40;
+            Control.Start(Pc, Perso(6, PowerMode.Eco, capped: true));
+            Run(1500);
+            Pc.Cpu = 130; // a peak
+            bool lifted = false;
+            Run(40, () => lifted |= Now.Cap == CapState.Lifted);
+            Assert.True(lifted);
+            Run(900);
+            Assert.True(Pc.Gpu > 59);
+            Assert.Equal(CapState.Locked, Now.Cap);
         }
 
         [Fact]

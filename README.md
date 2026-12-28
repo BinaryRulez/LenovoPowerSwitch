@@ -38,6 +38,8 @@ L'avancement ne peut pas s'afficher sur un vrai plein écran exclusif : choisis 
 
 Il change un réglage à la fois et mesure son effet sur les FPS et la température : ces effets s'affichent à côté des curseurs. Il en déduit les meilleures valeurs, les essaie jusqu'à ce que les températures soient stables, corrige, et recommence. Si tu quittes le jeu, il attend.
 
+Si la vitesse choisie est impossible dans ce jeu, même au minimum, il cherche le plus de FPS à la vitesse la plus basse que le PC peut tenir, et l'indique.
+
 Le résultat est enregistré pour ce jeu et ce ventilateur. Il revient tout seul quand le jeu est au premier plan. Avec un autre ventilateur, une nouvelle optimisation est plus courte. Pas assez de FPS ? Monte le ventilateur, ou baisse la qualité graphique et optimise de nouveau.
 
 ## Sécurités

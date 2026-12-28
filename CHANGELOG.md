@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.2] - 2026-12-28
+
+- « Optimiser » : quand la vitesse choisie est impossible dans le jeu, il trouve la plus basse que le PC tient, puis le plus de FPS à cette vitesse. Avant, il gardait le réglage le plus lent.
+- Pendant le jeu, Perso ne sacrifie plus de FPS pour une vitesse impossible à tenir.
+- « Suspendu : le PC est trop chaud » ne reste plus affiché après un pic de chaleur.
+
 ## [1.5.1] - 2026-12-28
 
 - « Optimiser » affiche son avancement au-dessus du jeu, en haut à droite : étape, pourcentage, temps restant, FPS et ventilateur, puis le résultat pendant 30 secondes. Les clics passent au travers.
