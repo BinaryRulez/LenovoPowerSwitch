@@ -93,6 +93,9 @@ namespace LenovoPowerSwitch
         /// <summary>The history only shows the game being played.</summary>
         public bool OnlyRunning;
 
+        /// <summary>The result of the history in use: its date, in ticks; 0 for none.</summary>
+        public long InUse;
+
         public Target Target
         {
             get => _target;
@@ -119,6 +122,7 @@ namespace LenovoPowerSwitch
             _target.Capped = values.TryGetValue("capped", out text) && text == "1";
             if (values.TryGetValue("max-celsius", out text) && int.TryParse(text, out int celsius)) _target.MaxCelsius = celsius;
             _target.LimitsHeat = values.TryGetValue("limits-heat", out text) && text == "1";
+            if (values.TryGetValue("in-use", out text)) long.TryParse(text, out InUse);
             OnlyRunning = values.TryGetValue("only-running", out text) && text == "1";
             var power = new Dictionary<PowerLimit, int>();
             foreach (var limit in PowerPlan.Adjustable)
@@ -131,8 +135,8 @@ namespace LenovoPowerSwitch
 
         public void Save()
         {
-            string text = string.Format(CultureInfo.InvariantCulture, "mode=Custom\r\nstate={0}\r\nfan.Custom={1}\r\ncopied={2}\r\ngpu-mhz={3}\r\ncapped={4}\r\nmax-celsius={5}\r\nlimits-heat={6}\r\nonly-running={7}\r\n",
-                State, _target.FanLevel, _target.Copied, _target.GpuMhz, _target.Capped ? 1 : 0, _target.MaxCelsius, _target.LimitsHeat ? 1 : 0, OnlyRunning ? 1 : 0);
+            string text = string.Format(CultureInfo.InvariantCulture, "mode=Custom\r\nstate={0}\r\nfan.Custom={1}\r\ncopied={2}\r\ngpu-mhz={3}\r\ncapped={4}\r\nmax-celsius={5}\r\nlimits-heat={6}\r\nonly-running={7}\r\nin-use={8}\r\n",
+                State, _target.FanLevel, _target.Copied, _target.GpuMhz, _target.Capped ? 1 : 0, _target.MaxCelsius, _target.LimitsHeat ? 1 : 0, OnlyRunning ? 1 : 0, InUse);
             if (_target.Power != null) text += string.Concat(_target.Power.Select(p => string.Format(CultureInfo.InvariantCulture, "power.{0}={1}\r\n", p.Key, p.Value)));
             // Written through to the disk: "Trying" must survive a sudden power off.
             using (var stream = new FileStream(_path, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))

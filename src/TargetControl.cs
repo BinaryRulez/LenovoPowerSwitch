@@ -27,6 +27,24 @@ namespace LenovoPowerSwitch
         Lifted,
     }
 
+    /// <summary>The FPS for each highest temperature, all computed at once so that the window can follow the slider.</summary>
+    internal sealed class HeatPrices
+    {
+        private readonly (double? Fps, bool Tried)[] _at;
+
+        /// <summary>Without a highest temperature.</summary>
+        public double? Free { get; }
+
+        public HeatPrices(double? free, Func<int, (double?, bool)> at)
+        {
+            Free = free;
+            _at = Enumerable.Range(Target.LowestCelsius, HeatLimits.HardCpu - Target.LowestCelsius + 1).Select(at).ToArray();
+        }
+
+        /// <summary>The FPS, null when it seems impossible, and whether they were measured.</summary>
+        public (double? Fps, bool Tried) At(int celsius) => _at[celsius - Target.LowestCelsius];
+    }
+
     /// <summary>What is applied right now, for the window.</summary>
     internal sealed class TargetStatus
     {
@@ -44,14 +62,14 @@ namespace LenovoPowerSwitch
         /// <summary>The temperature really held: higher than the one asked for when that one is impossible. 0 for no limit.</summary>
         public int Most;
         public bool HeatRaised => Most > Target.Most;
-        /// <summary>The FPS without a highest temperature and with the one of the slider, measured or expected; null when unknown.</summary>
-        public double? FreeFps, CoolFps;
-        /// <summary>CoolFps was measured.</summary>
-        public bool CoolTried;
+        /// <summary>What each highest temperature costs; null when too little is known.</summary>
+        public HeatPrices Prices;
         /// <summary>Everything is at its lowest, and it is still too hot for this fan speed.</summary>
         public bool CannotHold;
         public bool CardRefuses;
         public string Game;
+        /// <summary>The result of the history in use, or null.</summary>
+        public HistoryEntry InUse;
 
         /// <summary>The wishes that this game does not allow, for the start of a sentence; empty for none.</summary>
         public string Impossible(int[] ladder)
@@ -126,6 +144,11 @@ namespace LenovoPowerSwitch
         private int _seen;
         private bool _waits;
         private string _message;
+        /// <summary>
+        /// The result of the history in use. It stays, whether its game is open or not, until the user changes a setting or
+        /// the mode, or until another game that has its own results comes in front.
+        /// </summary>
+        private HistoryEntry _entry;
 
         /// <param name="games">Folder of the settings of each game.</param>
         /// <param name="history">Receives each result.</param>
@@ -140,6 +163,26 @@ namespace LenovoPowerSwitch
             _watch = watch;
             _inUse = inUse;
             _now = now;
+            _entry = history.Entries.FirstOrDefault(e => e.Date.Ticks == file.InUse);
+        }
+
+        private void Use(HistoryEntry entry)
+        {
+            _entry = entry;
+            _file.InUse = entry?.Date.Ticks ?? 0;
+            _file.Save();
+        }
+
+        /// <summary>The result is not marked as in use any more. The settings stay the same.</summary>
+        public void Unmark()
+        {
+            if (_entry == null) return;
+            var target = _file.Target;
+            target.Power = _entry.Result.Power;
+            target.GpuMhz = _entry.Result.GpuMhz;
+            target.FanLevel = Math.Max(target.FanLevel, Math.Min(Highest, _entry.Goal.Level));
+            _file.Target = target;
+            Use(null);
         }
 
         public bool Active => _active || _paused;
@@ -161,6 +204,7 @@ namespace LenovoPowerSwitch
                 return null;
             }
             // Never again by itself: it could switch the PC off at every start.
+            Use(null);
             Save(TargetState.Off);
             LeaveCustomMode(firmware, pluggedIn);
             return "Le PC ou le programme s'est arrêté pendant un essai. Perso n'a pas été réactivé.";
@@ -175,6 +219,8 @@ namespace LenovoPowerSwitch
             if (_ladder == null) throw new InvalidOperationException("Ce PC ne permet pas de régler son ventilateur.");
             _ranges = firmware.ReadPowerRanges();
             _curves = firmware.ReadFanCurves();
+            var old = _file.Target;
+            if (_entry != null && (edited || target.FanLevel != old.FanLevel || target.Capped != old.Capped || target.Most != old.Most)) Use(null);
             if (edited && _active && _profile?.For(new Goal(_file.Target.FanLevel, _file.Target.Most)) != null)
             {
                 _profile.Results[new Goal(Math.Max(target.FanLevel, _profile.Lowest), target.Most)] = new HeldResult { Power = PowerPlan.For(target, _ranges), GpuMhz = target.GpuMhz };
@@ -256,7 +302,9 @@ namespace LenovoPowerSwitch
             target.LimitsHeat = entry.Goal.Most > 0;
             if (target.LimitsHeat) target.MaxCelsius = entry.Goal.Most;
             _message = null;
-            Start(firmware, target, false);
+            _file.Target = target;
+            Use(entry);
+            Start(firmware, _file.Target, false);
         }
 
         /// <summary>The next seconds will be different: another fan speed, other settings, another game.</summary>
@@ -294,7 +342,11 @@ namespace LenovoPowerSwitch
         /// <summary>The user does not want it any more, or it cannot go on.</summary>
         public void Stop(IFirmware firmware, bool pluggedIn)
         {
-            try { Save(TargetState.Off); }
+            try
+            {
+                Save(TargetState.Off);
+                Use(null);
+            }
             finally { Release(firmware, pluggedIn); }
         }
 
@@ -355,6 +407,7 @@ namespace LenovoPowerSwitch
                 return "Le mode a été changé avec Fn+Q ou Lenovo Vantage.";
             }
 
+            if (_entry != null && _history.Entries.All(e => e.Date != _entry.Date)) Unmark(); // removed from the history
             var now = _now();
             if ((now - _last).TotalSeconds > 15) // lost during sleep
             {
@@ -501,7 +554,7 @@ namespace LenovoPowerSwitch
         private int Highest => _file.Target.Capped ? FanTable.CapLevel : FanTable.Levels;
 
         /// <summary>The fan level to hold: the one asked for, or the slowest one that this game allows.</summary>
-        private int Level => Math.Min(Highest, Math.Max(_file.Target.FanLevel, Math.Max(_raised, _profile?.Lowest ?? 0)));
+        private int Level => Math.Min(Highest, Math.Max(_file.Target.FanLevel, Math.Max(_raised, Math.Max(_profile?.Lowest ?? 0, _entry?.Goal.Level ?? 0))));
 
         /// <summary>The highest temperature to hold: the one asked for, or the lowest one that this game allows. 0 for no limit.</summary>
         private int Most => _file.Target.Most == 0 ? 0 : Math.Max(_file.Target.Most, Math.Max(_raisedHeat, Exact?.Held ?? 0));
@@ -586,10 +639,10 @@ namespace LenovoPowerSwitch
             public int GpuMhz;
         }
 
-        private HeldResult Result => _profile?.For(new Goal(Level, _file.Target.Most));
+        private HeldResult Result => _entry?.Result ?? _profile?.For(new Goal(Level, _file.Target.Most));
 
         /// <summary>The result found for these very wishes, or null.</summary>
-        private HeldResult Exact => _profile != null && _profile.Results.TryGetValue(new Goal(Level, _file.Target.Most), out var result) ? result : null;
+        private HeldResult Exact => _entry != null ? _entry.Result : _profile != null && _profile.Results.TryGetValue(new Goal(Level, _file.Target.Most), out var result) ? result : null;
 
         /// <summary>Before anything is taken away for the heat.</summary>
         private Settings Current
@@ -673,14 +726,22 @@ namespace LenovoPowerSwitch
                 if (known != null || _profile == null || !_watch.IsOpen(_profile.Game)) _profile = known;
             }
             else if (!playing && _profile != null && !_watch.IsOpen(_profile.Game)) _profile = null;
-            if (_profile != before) Forget();
+            if (_profile == before) return;
+            Forget();
+            if (_profile == null || _profile.Game == _entry?.Game) return;
+            // The results of this game, if it has some, instead of the ones of the previous one.
+            var previous = _entry;
+            _entry = null;
+            var result = Result;
+            if (result == null) _entry = previous;
+            else Use(_history.Entries.FirstOrDefault(e => e.Same(_profile.Game, result)));
         }
 
         /// <summary>Up to version 1.5.1, a fan speed that could not be held left the slowest settings: they are dropped.</summary>
         private GameProfile Known(string game)
         {
             var profile = GameProfile.Load(_games, game);
-            if (profile == null) return null;
+            if (profile == null || !profile.IsOld) return profile;
             foreach (var goal in profile.Results.Keys.OrderBy(g => g.Level).ToArray())
             {
                 if (!profile.Results.TryGetValue(goal, out var result)) continue;
@@ -723,10 +784,13 @@ namespace LenovoPowerSwitch
             _cardRefuses |= _optimizer.CardRefuses;
             if (goesOn) return;
             _message = _optimizer.Message;
+            _entry = null; // the one of before
             StopOptimising();
             _profile.Save(_games);
             var result = Result;
-            _history.Add(new HistoryEntry { Date = _now(), Game = _profile.Game, Goal = new Goal(Level, _file.Target.Most), Result = result });
+            var found = new HistoryEntry { Date = _now(), Game = _profile.Game, Goal = new Goal(Level, _file.Target.Most), Result = result };
+            _history.Add(found);
+            Use(found);
             string impossible = Describe(new Status()).Impossible(_ladder);
             Finished = _message ?? _profile.Game + (impossible == "" ? " : " : ". ") + impossible + Math.Round(result.Fps) + " FPS à " + SwitchForm.Rpm(result.Rpm) + (_file.Target.LimitsHeat ? ", " + Math.Round(Math.Max(result.Cpu, result.Gpu)) + " °C" : "") + ".";
         }
@@ -734,7 +798,7 @@ namespace LenovoPowerSwitch
         public TargetStatus Describe(Status status)
         {
             if (!Active) return null;
-            var result = new TargetStatus { Target = _file.Target, Paused = _paused, Power = _power.Values.ToArray(), Message = _message, Level = Level, Most = Most };
+            var result = new TargetStatus { Target = _file.Target, Paused = _paused, Power = _power.Values.ToArray(), Message = _message, Level = Level, Most = Most, InUse = _entry };
             if (_paused) return result;
             var current = Current;
             result.Target.Power = current.Power;
@@ -756,42 +820,35 @@ namespace LenovoPowerSwitch
             result.GpuWattsLess = PowerPlan.GraphicsCard.Max(limit => Less(current, limit));
             result.CpuWattsLess = PowerPlan.Processor.Max(limit => Less(current, limit));
             result.CannotHold = _gpuHeat.Exhausted || _cpuHeat.Exhausted;
-            if (_profile == null) return result;
-            result.Profile = _profile;
             result.Result = Result;
             result.Exact = Exact != null;
-            Price(result);
+            if (_profile == null) return result;
+            result.Profile = _profile;
+            result.Prices = Prices();
             return result;
         }
 
-        private GameProfile _pricedProfile;
+        private HeatPrices _prices;
         private HeldResult _pricedFrom;
-        private Goal _pricedGoal;
-        private double? _free, _coolFps;
-        private bool _coolTried;
+        private int _pricedLevel, _pricedResults;
 
-        /// <summary>What the highest temperature costs. Only computed again when something has changed.</summary>
-        private void Price(TargetStatus status)
+        /// <summary>Only computed again when something has changed.</summary>
+        private HeatPrices Prices()
         {
-            int level = Level, celsius = _file.Target.MaxCelsius;
-            var goal = new Goal(level, celsius);
+            int level = Level;
             _profile.Results.TryGetValue(new Goal(level, 0), out var free);
-            _profile.Results.TryGetValue(goal, out var cool);
-            var from = free?.Fps > 0 ? free : cool?.Fps > 0 ? cool : _profile.Results.Where(p => p.Key.Level == level && p.Value.Fps > 0).Select(p => p.Value).FirstOrDefault();
-            if (_pricedProfile != _profile || _pricedFrom != from || !_pricedGoal.Equals(goal))
+            var from = free?.Fps > 0 ? free : _profile.Results.Where(p => p.Key.Level == level && p.Value.Fps > 0).OrderByDescending(p => p.Value.Fps).Select(p => p.Value).FirstOrDefault();
+            if (from == null) return null;
+            if (_prices != null && from == _pricedFrom && level == _pricedLevel && _profile.Results.Count == _pricedResults) return _prices;
+            _pricedFrom = from;
+            _pricedLevel = level;
+            _pricedResults = _profile.Results.Count;
+            var limits = HeatLimits.For(_curves, level);
+            return _prices = new HeatPrices(from == free ? free.Fps : Optimizer.Estimate(_profile, _ranges, from, limits), celsius =>
             {
-                _pricedProfile = _profile;
-                _pricedFrom = from;
-                _pricedGoal = goal;
-                _coolTried = cool?.Fps > 0;
-                var limits = HeatLimits.For(_curves, level);
-                _free = from == null ? null : from == free ? free.Fps : Optimizer.Estimate(_profile, _ranges, from, limits);
-                _coolFps = from == null ? null : _coolTried ? cool.Fps : from.Cpu <= celsius + 0.5 && from.Gpu <= celsius + 0.5 ? from.Fps : Optimizer.Estimate(_profile, _ranges, from, limits.AtMost(celsius));
-                if (_coolFps > _free) _free = _coolTried ? _coolFps : _free;
-            }
-            status.FreeFps = _free;
-            status.CoolFps = _coolFps;
-            status.CoolTried = _coolTried;
+                if (_profile.Results.TryGetValue(new Goal(level, celsius), out var tried) && tried.Fps > 0) return (tried.Fps, true);
+                return (from.Cpu <= celsius + 0.5 && from.Gpu <= celsius + 0.5 ? from.Fps : Optimizer.Estimate(_profile, _ranges, from, limits.AtMost(celsius)), false);
+            });
         }
 
         private int Less(Settings settings, PowerLimit limit) =>

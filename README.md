@@ -40,7 +40,7 @@ Il change un réglage à la fois et mesure son effet sur les FPS et la températ
 
 Si la vitesse choisie est impossible dans ce jeu, même au minimum, il cherche le plus de FPS à la vitesse la plus basse que le PC peut tenir, et l'indique.
 
-Le résultat est enregistré pour ce jeu et ce ventilateur. Il revient tout seul quand le jeu est au premier plan. Avec un autre ventilateur, une nouvelle optimisation est plus courte. Pas assez de FPS ? Monte le ventilateur, ou baisse la qualité graphique et optimise de nouveau.
+Le résultat est enregistré pour ce jeu et ce ventilateur. Il revient tout seul quand le jeu est au premier plan, et reste après sa fermeture. Avec un autre ventilateur, une nouvelle optimisation est plus courte. Pas assez de FPS ? Monte le ventilateur, ou baisse la qualité graphique et optimise de nouveau.
 
 ### Température maximale
 
@@ -48,7 +48,7 @@ Coche « Pas plus de 80 °C » et choisis la valeur, de 60 à 95 °C. Elle vaut 
 
 ### Historique
 
-À droite de la fenêtre, chaque résultat d'« Optimiser » avec son jeu, sa date, ses FPS et la vitesse du ventilateur. Écris un nom, puis Entrée. « Remettre en marche » reprend ses réglages et son ventilateur dans ce jeu. L'étoile garde une optimisation en haut de la liste, avec un cadre doré. La croix la supprime, après un second clic. « Seulement le jeu en cours » masque les autres jeux ; sans jeu ouvert, tout s'affiche.
+À droite de la fenêtre, chaque résultat d'« Optimiser » avec son jeu, sa date, ses FPS et la vitesse du ventilateur. Écris un nom, puis Entrée. « Remettre en marche » reprend ses réglages, son ventilateur et sa température. Elle reste active, même jeu fermé, jusqu'à un changement de réglage ou de mode, ou jusqu'à ce qu'un autre jeu déjà optimisé passe au premier plan. Un second clic enlève la marque sans changer les réglages. L'étoile garde une optimisation en haut de la liste, avec un cadre doré. La croix la supprime, après un second clic. « Seulement le jeu en cours » masque les autres jeux ; sans jeu ouvert, tout s'affiche.
 
 ## Sécurités
 

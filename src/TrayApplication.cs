@@ -34,6 +34,7 @@ namespace LenovoPowerSwitch
             _window.TargetRequested += (target, edited) => _monitor.Request(target, edited);
             _window.OptimiseRequested += start => _monitor.Optimise(start);
             _window.ReuseRequested += date => _monitor.Reuse(date);
+            _window.UnmarkRequested += () => _monitor.Unmark();
             _window.HistoryChanged += change => _monitor.Change(change);
             foreach (var mode in PowerModes.Choices)
             {

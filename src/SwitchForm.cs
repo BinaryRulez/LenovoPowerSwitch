@@ -105,6 +105,8 @@ namespace LenovoPowerSwitch
 
         /// <summary>A result of the history to put back in use.</summary>
         public event Action<DateTime> ReuseRequested;
+        /// <summary>The result in use must not be marked any more.</summary>
+        public event Action UnmarkRequested;
         /// <summary>A name, a favourite or a removal in the history.</summary>
         public event Action<Action<History>> HistoryChanged;
         /// <summary>The history must only show the game being played, or all of them.</summary>
@@ -154,6 +156,7 @@ namespace LenovoPowerSwitch
             Controls.Add(_panel);
             _history = new HistoryPanel(scale, new Size(Px(HistoryWidth), Px(PanelHeight))) { Location = new Point(Px(360 + PanelWidth + 12), Px(12)), Visible = false };
             _history.UseRequested += date => ReuseRequested?.Invoke(date);
+            _history.UnmarkRequested += () => UnmarkRequested?.Invoke();
             _history.OnlyRunningChanged += only => OnlyRunningChanged?.Invoke(only);
             _history.Changed += change => HistoryChanged?.Invoke(change);
             Controls.Add(_history);
@@ -196,7 +199,7 @@ namespace LenovoPowerSwitch
                 bool onMains = button.Mode >= PowerMode.Performance;
                 button.Active = button.Mode == status.ShownMode;
                 button.Enabled = status.Error == null && (!onMains || status.PluggedIn);
-                button.Detail = button.Active && button.Mode == PowerMode.Custom ? "Ventilateur " + Rpm(status.FanLadder[status.Target.Level - 1]) + (status.Target.Most > 0 ? ", " + status.Target.Most + " °C max" : "") + (status.Target.Result != null ? ", réglé pour le jeu" : "") : null;
+                button.Detail = button.Active && button.Mode == PowerMode.Custom ? Rpm(status.FanLadder[status.Target.Level - 1]) + (status.Target.Most > 0 ? ", " + status.Target.Most + " °C max" : "") + (status.Target.Result != null ? ", réglé pour le jeu" : "") : null;
             }
             _cpu.Text = Degrees(status.Cpu);
             _gpu.Text = Degrees(status.Gpu);

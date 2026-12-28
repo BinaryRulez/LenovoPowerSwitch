@@ -45,6 +45,7 @@ namespace LenovoPowerSwitch
         private Target? _target; // asked for
         private bool _edited;
         private bool? _optimise; // asked for, false to stop
+        private bool _unmark;
         private DateTime? _reuse; // asked for: a result of the history
         private readonly Queue<Action<History>> _changes = new Queue<Action<History>>();
         private bool _guarded;
@@ -119,9 +120,17 @@ namespace LenovoPowerSwitch
             lock (_gate)
             {
                 _reuse = date;
+                _unmark = false;
                 _target = null;
                 _mode = PowerMode.Unknown;
             }
+            _wake.Set();
+        }
+
+        /// <summary>The result in use is not marked any more; the settings stay.</summary>
+        public void Unmark()
+        {
+            lock (_gate) _unmark = true;
             _wake.Set();
         }
 
@@ -183,6 +192,7 @@ namespace LenovoPowerSwitch
                     bool edited;
                     bool? optimise;
                     DateTime? reuse;
+                    bool unmark;
                     Action<History>[] changes;
                     lock (_gate)
                     {
@@ -191,6 +201,8 @@ namespace LenovoPowerSwitch
                         edited = _edited;
                         optimise = _optimise;
                         reuse = _reuse;
+                        unmark = _unmark;
+                        _unmark = false;
                         changes = _changes.ToArray();
                         _mode = PowerMode.Unknown;
                         _target = null;
@@ -220,6 +232,7 @@ namespace LenovoPowerSwitch
                             if (reuse.HasValue) control.Reuse(firmware, reuse.Value);
                             else control.Start(firmware, target.Value, edited);
                         }
+                        if (unmark) control.Unmark();
                         if (optimise == true) control.Optimise();
                         if (optimise == false) control.StopOptimising();
                         if (control.Active) what = "Perso est désactivé";
