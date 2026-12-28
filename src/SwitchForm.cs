@@ -181,7 +181,7 @@ namespace LenovoPowerSwitch
                 bool onMains = button.Mode >= PowerMode.Performance;
                 button.Active = button.Mode == status.ShownMode;
                 button.Enabled = status.Error == null && (!onMains || status.PluggedIn);
-                button.Detail = button.Active && button.Mode == PowerMode.Custom ? "Ventilateur " + Rpm(status.FanLadder[status.Target.Target.FanLevel - 1]) + (status.Target.Result != null ? ", réglages du jeu" : "") : null;
+                button.Detail = button.Active && button.Mode == PowerMode.Custom ? "Ventilateur " + Rpm(status.FanLadder[status.Target.Level - 1]) + (status.Target.Result != null ? ", réglages du jeu" : "") : null;
             }
             _cpu.Text = Degrees(status.Cpu);
             _gpu.Text = Degrees(status.Gpu);

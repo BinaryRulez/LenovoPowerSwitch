@@ -73,5 +73,9 @@ namespace LenovoPowerSwitch
             }
             return new HeatLimits { Cpu = Of(4, HardCpu), Gpu = Of(5, HardGpu) };
         }
+
+        /// <summary>Clearly faster than a fan level: 40 % of the way to the next one.</summary>
+        public static double TooFast(int[] ladder, int level) =>
+            level < ladder.Length ? ladder[level - 1] + 0.4 * (ladder[level] - ladder[level - 1]) : double.MaxValue;
     }
 }

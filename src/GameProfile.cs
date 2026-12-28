@@ -78,6 +78,9 @@ namespace LenovoPowerSwitch
         public readonly Dictionary<Knob, int> Start = new Dictionary<Knob, int>();
         public readonly Dictionary<int, HeldResult> Results = new Dictionary<int, HeldResult>();
 
+        /// <summary>The slowest fan level that this game allows, whatever the settings; 0 when none has failed.</summary>
+        public int Lowest;
+
         public GameProfile(string game) => Game = game;
 
         public bool Learnt => BaseFps > 0;
@@ -85,8 +88,15 @@ namespace LenovoPowerSwitch
         /// <summary>The settings for a fan level: its own, or the ones of a slower one, which are cool enough. Null for none.</summary>
         public HeldResult For(int level)
         {
-            for (; level > 0; level--) if (Results.TryGetValue(level, out var result)) return result;
+            for (level = Math.Max(level, Lowest); level > 0; level--) if (Results.TryGetValue(level, out var result)) return result;
             return null;
+        }
+
+        /// <summary>The slower levels cannot be held: their settings would only waste FPS.</summary>
+        public void Forbid(int belowLevel)
+        {
+            Lowest = belowLevel;
+            foreach (int level in Results.Keys.Where(l => l < belowLevel).ToArray()) Results.Remove(level);
         }
 
         /// <summary>The effect of any value between the ones tried.</summary>
@@ -114,7 +124,7 @@ namespace LenovoPowerSwitch
         public void Save(string folder)
         {
             Directory.CreateDirectory(folder);
-            var lines = new List<string> { "version=2", "fps=" + Text(BaseFps), "gpu=" + GpuTop };
+            var lines = new List<string> { "version=2", "fps=" + Text(BaseFps), "gpu=" + GpuTop, "lowest=" + Lowest };
             foreach (var pair in Trials)
                 lines.Add("knob=" + pair.Key + ";" + Start[pair.Key] + ";" + string.Join(";", pair.Value.Select(t => t.Value + ":" + Text(t.Share) + ":" + Text(t.Cpu) + ":" + Text(t.Gpu))));
             foreach (var pair in Results)
@@ -146,6 +156,7 @@ namespace LenovoPowerSwitch
                         case "version": if (parts[0] != "2") return null; break;
                         case "fps": profile.BaseFps = Number(parts[0]); break;
                         case "gpu": profile.GpuTop = int.Parse(parts[0]); break;
+                        case "lowest": profile.Lowest = Math.Max(0, Math.Min(FanTable.Levels, int.Parse(parts[0]))); break;
                         case "knob":
                             var knob = (Knob)Enum.Parse(typeof(Knob), parts[0]);
                             profile.Start[knob] = int.Parse(parts[1]);

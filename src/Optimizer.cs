@@ -26,9 +26,9 @@ namespace LenovoPowerSwitch
 
         private readonly IReadOnlyList<PowerRange> _ranges;
         private readonly Dictionary<PowerLimit, int> _power;
-        private readonly HeatLimits _limits;
-        private readonly double _tooFast;
-        private readonly int _level;
+        private readonly IReadOnlyList<FanCurve> _curves;
+        private readonly int[] _ladder;
+        private readonly int _level, _highest;
         private readonly IEnumerator<bool> _lesson;
         private Sample _now;
         private bool _interrupted;
@@ -36,15 +36,16 @@ namespace LenovoPowerSwitch
 
         /// <param name="profile">What is already known about the game; completed on the way.</param>
         /// <param name="power">The limits that are not tried keep these values.</param>
-        /// <param name="tooFast">The fan speed that shows that the level is exceeded.</param>
-        public Optimizer(GameProfile profile, IReadOnlyList<PowerRange> ranges, Dictionary<PowerLimit, int> power, HeatLimits limits, int level, double tooFast)
+        /// <param name="highest">The fastest fan level to fall back to when the one asked for cannot be held.</param>
+        public Optimizer(GameProfile profile, IReadOnlyList<PowerRange> ranges, Dictionary<PowerLimit, int> power, IReadOnlyList<FanCurve> curves, int[] ladder, int level, int highest)
         {
             Profile = profile;
             _ranges = ranges;
             _power = power;
-            _limits = limits;
+            _curves = curves;
+            _ladder = ladder;
             _level = level;
-            _tooFast = tooFast;
+            _highest = highest;
             _lesson = Lesson().GetEnumerator();
             Wanted(Factory());
             _planned = Learning() + 3 * HoldLeast;
@@ -258,61 +259,79 @@ namespace LenovoPowerSwitch
 
         private static double Heat(double degrees) => Math.Abs(degrees) < 0.8 ? 0 : degrees;
 
+        /// <summary>The most FPS for the level asked for or, when no settings can hold it, for the slowest one that can be held.</summary>
         private IEnumerable<bool> Search(Dictionary<Knob, int> values, Measure measured)
         {
-            HeldResult best = null, coolest = null;
-            var tried = new List<Dictionary<Knob, int>>();
-            var limits = new[] { _limits.Cpu, _limits.Gpu };
-            for (int hold = 1; hold <= Holds; hold++)
+            const int Patience = 4;
+            var all = new List<HeldResult>();
+            HeldResult best = null;
+            int level = _level;
+            for (; ; level++)
             {
-                var next = Forecast(values, measured, limits, out double fps);
-                if (tried.Any(t => next.All(p => t[p.Key] == p.Value))) break;
-                if (best != null && fps < (1 + Worth) * best.Fps) break;
-                tried.Add(next);
-                // Fans that have sped up only slow down several degrees lower: this trial must not pay for the previous one.
-                if (_now.Fan > _tooFast)
+                var allowed = HeatLimits.For(_curves, level);
+                var limits = new[] { allowed.Cpu, allowed.Gpu };
+                double tooFast = HeatLimits.TooFast(_ladder, level);
+                bool Cool(HeldResult held) => held.Cpu <= allowed.Cpu + 0.5 && held.Gpu <= allowed.Gpu + 0.5;
+                // What was tried for a slower level may be good for this one.
+                best = all.Where(held => Cool(held) && held.Rpm <= tooFast).OrderByDescending(held => held.Fps).FirstOrDefault();
+                for (int hold = 1; hold <= Holds && (best != null || hold <= Patience); hold++)
                 {
-                    Step = "Refroidissement";
-                    Wanted(next.ToDictionary(p => p.Key, p => p.Key.Limit() is PowerLimit limit ? Range(limit).Min : Target.LowestGpuMhz));
-                    for (int second = 0; second < 90 && _now.Fan > _tooFast; second++) yield return true;
+                    var next = Forecast(values, measured, limits, out double fps, out bool possible);
+                    if (!possible && all.Count > 0) break; // forecast from a stable result: even the coolest settings are too hot
+                    if (all.Any(held => next.All(p => held.Values[p.Key] == p.Value))) break;
+                    if (best != null && fps < (1 + Worth) * best.Fps) break;
+                    // Fans that have sped up only slow down several degrees lower: this trial must not pay for the previous one.
+                    if (_now.Fan > tooFast)
+                    {
+                        Step = "Refroidissement";
+                        Wanted(next.ToDictionary(p => p.Key, p => p.Key.Limit() is PowerLimit limit ? Range(limit).Min : Target.LowestGpuMhz));
+                        for (int second = 0; second < 90 && _now.Fan > tooFast; second++) yield return true;
+                    }
+                    Step = "Essai " + (all.Count + 1) + " à " + SwitchForm.Rpm(_ladder[level - 1]) + (possible ? " : " + Math.Round(fps) + " FPS espérés" : " : le moins chaud possible");
+                    _planned = Math.Max(_planned, _done + HoldLeast);
+                    Wanted(next);
+                    var result = new Measure();
+                    double rpm = 0;
+                    foreach (bool _ in Hold(result, value => rpm = value)) yield return true;
+                    var held = new HeldResult { Values = next, Fps = result.Fps, Cpu = result.Cpu, Gpu = result.Gpu, Rpm = (int)Math.Round(rpm), Power = Power, GpuMhz = GpuMhz };
+                    all.Add(held);
+                    bool cool = Cool(held), quiet = rpm <= tooFast;
+                    if (cool && quiet && (best == null || held.Fps > best.Fps)) best = held;
+                    // The fans are faster than the temperatures say: lower ones are needed.
+                    if (cool && !quiet)
+                    {
+                        limits[0] = (int)Math.Min(limits[0], result.Cpu + 1) - 1;
+                        limits[1] = (int)Math.Min(limits[1], result.Gpu + 1) - 1;
+                    }
+                    values = next;
+                    measured = result;
                 }
-                Step = "Essai " + hold + " : " + Math.Round(fps) + " FPS espérés";
-                _planned = Math.Max(_planned, _done + HoldLeast);
-                Wanted(next);
-                var result = new Measure();
-                double rpm = 0;
-                foreach (bool _ in Hold(result, value => rpm = value)) yield return true;
-                var held = new HeldResult { Values = next, Fps = result.Fps, Cpu = result.Cpu, Gpu = result.Gpu, Rpm = (int)Math.Round(rpm), Power = Power, GpuMhz = GpuMhz };
-                bool cool = result.Cpu <= _limits.Cpu + 0.5 && result.Gpu <= _limits.Gpu + 0.5, quiet = rpm <= _tooFast;
-                if (cool && quiet && (best == null || held.Fps > best.Fps)) best = held;
-                if (coolest == null || Excess(held) < Excess(coolest)) coolest = held;
-                // The fans are faster than the temperatures say: lower ones are needed.
-                if (cool && !quiet)
-                {
-                    limits[0] = (int)Math.Min(limits[0], result.Cpu + 1) - 1;
-                    limits[1] = (int)Math.Min(limits[1], result.Gpu + 1) - 1;
-                }
-                values = next;
-                measured = result;
+                if (best != null || level >= _highest) break;
             }
-            if (best == null) Message = "Aucun réglage ne tient ce ventilateur dans ce jeu. Monte le ventilateur ou baisse la qualité graphique.";
-            Profile.Results[_level] = best ?? coolest;
+            if (best == null)
+            {
+                Message = "Trop chaud, même au minimum. Baisse la qualité graphique.";
+                var limits = HeatLimits.For(_curves, level);
+                best = all.OrderBy(held => Math.Max(0, held.Cpu - limits.Cpu) + Math.Max(0, held.Gpu - limits.Gpu)).First();
+            }
+            if (level > _level) Profile.Forbid(level);
+            else if (Profile.Lowest > level) Profile.Lowest = 0; // it was only too hot that day
+            Profile.Results[level] = best;
             // Faster fans with fewer FPS would make no sense: another try, on another day.
-            foreach (int level in Profile.Results.Keys.Where(l => l > _level && Profile.Results[l].Fps > 0 && Profile.Results[l].Fps < Profile.Results[_level].Fps).ToArray())
-                Profile.Results.Remove(level);
+            foreach (int faster in Profile.Results.Keys.Where(l => l > level && Profile.Results[l].Fps > 0 && Profile.Results[l].Fps < best.Fps).ToArray())
+                Profile.Results.Remove(faster);
         }
 
-        private double Excess(HeldResult held) => Math.Max(0, held.Cpu - _limits.Cpu) + Math.Max(0, held.Gpu - _limits.Gpu);
-
         /// <summary>The best combination according to the effects measured, starting from settings whose result is known.</summary>
-        private Dictionary<Knob, int> Forecast(Dictionary<Knob, int> known, Measure measured, int[] limits, out double fps)
+        /// <param name="possible">False when even the coolest one is above the limits.</param>
+        private Dictionary<Knob, int> Forecast(Dictionary<Knob, int> known, Measure measured, int[] limits, out double fps, out bool possible)
         {
             const double Margin = 1, Slowly = 1.25; // the effects on heat were measured before everything was warm
             var knobs = Profile.Trials.Keys.OrderBy(k => k).ToArray(); // the frequency of the card first
             var choices = knobs.Select(knob =>
             {
                 var trials = Profile.Trials[knob];
-                int low = trials[0].Value, high = trials[trials.Count - 1].Value, parts = trials.Count > 2 ? 12 : 2;
+                int low = trials[0].Value, high = trials[trials.Count - 1].Value, parts = knob == Knob.GpuClock ? 24 : trials.Count > 2 ? 12 : 2;
                 var range = knob.Limit() is PowerLimit limit ? Range(limit) : null;
                 var from = Profile.Effect(knob, known[knob]);
                 return Enumerable.Range(0, parts + 1).Select(i => low + (high - low) * i / parts).Select(v => range == null ? v >= high ? high : Round(v) : range.Snap(v))
@@ -338,6 +357,7 @@ namespace LenovoPowerSwitch
 
             var best = new int[knobs.Length];
             double top = double.MinValue, topFps = 0;
+            bool within = false;
             void Look(int knob, double ofCard, double ofProcessor, double cpu, double gpu, int moved)
             {
                 if (knob == knobs.Length)
@@ -347,6 +367,7 @@ namespace LenovoPowerSwitch
                     if (score <= top) return;
                     top = score;
                     topFps = expected;
+                    within = cpu <= limits[0] && gpu <= limits[1];
                     Array.Copy(at, best, at.Length);
                     return;
                 }
@@ -361,6 +382,7 @@ namespace LenovoPowerSwitch
             }
             Look(0, 1, 1, measured.Cpu, measured.Gpu, 0);
             fps = topFps;
+            possible = within;
             var values = new Dictionary<Knob, int>(known);
             for (int i = 0; i < knobs.Length; i++) values[knobs[i]] = best[i];
             return values;

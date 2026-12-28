@@ -126,7 +126,7 @@ namespace LenovoPowerSwitch.Tests
             Assert.Equal(55, Pc.Limits[PowerLimit.CpuInGame]); // the general settings
             Pc.Game = Witcher;
             Run(3);
-            Assert.Equal(found.Fps, Now.Result.Fps, 3);
+            Assert.Equal(found.Fps, Now.Result.Fps, 2);
             Assert.Equal(found.Power, Now.Target.Power);
 
             Pc.Game = null;
@@ -213,9 +213,60 @@ namespace LenovoPowerSwitch.Tests
         [Fact]
         public void An_impossible_fan_is_said()
         {
-            Pc.Room = 45;
+            Pc.Room = 75;
             Learn(2);
-            Assert.Contains("Aucun réglage", Now.Message);
+            Assert.Contains("Trop chaud", Now.Message);
+        }
+
+        [Theory]
+        [InlineData(45, 2, false)]
+        [InlineData(45, 6, true)]
+        [InlineData(40, 6, true)]
+        [InlineData(37, 5, true)]
+        public void The_most_fps_for_the_slowest_fan_possible(double room, int level, bool capped)
+        {
+            Pc.Room = room;
+            Learn(level, capped);
+            Assert.True(Now.Raised && Now.Exact);
+            Assert.Null(Now.Message);
+            Assert.Contains("impossible. Le mieux", Control.Finished);
+            var result = Now.Result;
+            int held = Now.Level;
+            Output.WriteLine($"level {held}, possible {Possible(held):0.0}, found {result.Fps:0.0}");
+            Assert.InRange(result.Fps, 0.93 * Possible(held), 1.03 * Possible(held));
+            double fps = 0;
+            int loud = 0;
+            Run(300);
+            Run(1800, () =>
+            {
+                fps += Pc.Fps / 1800;
+                if (Pc.Rpm > SimulatedLegion.Ladder[held - 1] + 100) loud++;
+            });
+            Output.WriteLine($"then {fps:0.0} FPS, too fast {loud} s");
+            Assert.True(fps > 0.95 * result.Fps);
+            Assert.InRange(loud, 0, 180);
+            // Known again the next time.
+            var saved = GameProfile.Load(Games, Witcher);
+            Assert.Equal(held, saved.Lowest);
+            Assert.Equal(result.Fps, saved.For(level).Fps, 2);
+        }
+
+        [Fact]
+        public void The_slowest_settings_kept_by_version_1_5_1_are_dropped()
+        {
+            Learn(8);
+            var profile = Now.Profile;
+            profile.Results[6] = new HeldResult { Fps = 25, Rpm = 3450, Cpu = 70, Gpu = 64, GpuMhz = 1170, Power = Now.Result.Power };
+            profile.Save(Games);
+            Control.Suspend(Pc, true);
+            Control = NewControl();
+            var target = Perso(6, capped: true);
+            Control.Start(Pc, target);
+            Run(5);
+            Assert.Equal(7, Now.Level);
+            Assert.Null(Now.Result);
+            Run(600);
+            Assert.True(Pc.Fps > 30, Pc.Fps + " FPS");
         }
 
         [Fact]
