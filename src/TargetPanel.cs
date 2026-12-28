@@ -13,7 +13,8 @@ namespace LenovoPowerSwitch
     internal sealed class TargetPanel : Panel
     {
         private const int FirstRow = 246, RowHeight = 25;
-        private static readonly Color Warning = Color.FromArgb(255, 190, 110), Neutral = Color.FromArgb(75, 83, 105);
+        private static readonly Color Warning = Color.FromArgb(255, 190, 110);
+        public static readonly Color Neutral = Color.FromArgb(75, 83, 105);
 
         /// <summary>A name, a slider, its value and its effect.</summary>
         private sealed class Row

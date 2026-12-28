@@ -22,6 +22,8 @@ namespace LenovoPowerSwitch
         public int? GpuHighestMhz;
         /// <summary>Null when "Perso" is not in use.</summary>
         public TargetStatus Target;
+        /// <summary>The results of "Optimiser", the latest first.</summary>
+        public HistoryEntry[] History = new HistoryEntry[0];
         /// <summary>For the user. Unknown when another program uses the custom mode.</summary>
         public PowerMode ShownMode => Mode != PowerMode.Custom ? Mode : Target != null && !Target.Paused ? PowerMode.Custom : PowerMode.Unknown;
         public string ModeName => Mode == PowerMode.Custom && ShownMode != PowerMode.Custom ? "Personnalisé ailleurs" : ShownMode.Name();
@@ -41,6 +43,8 @@ namespace LenovoPowerSwitch
         private Target? _target; // asked for
         private bool _edited;
         private bool? _optimise; // asked for, false to stop
+        private DateTime? _reuse; // asked for: a result of the history
+        private readonly Queue<KeyValuePair<DateTime, string>> _names = new Queue<KeyValuePair<DateTime, string>>(); // to give to results of the history
         private bool _guarded;
         private volatile bool _stop;
 
@@ -72,6 +76,7 @@ namespace LenovoPowerSwitch
                 _mode = mode;
                 _target = null;
                 _optimise = null;
+                _reuse = null;
             }
             _wake.Set();
         }
@@ -85,6 +90,7 @@ namespace LenovoPowerSwitch
                 _edited = edited || _edited && _target.HasValue;
                 _target = target;
                 _mode = PowerMode.Unknown;
+                _reuse = null;
             }
             _wake.Set();
         }
@@ -92,6 +98,25 @@ namespace LenovoPowerSwitch
         public void Optimise(bool start)
         {
             lock (_gate) _optimise = start;
+            _wake.Set();
+        }
+
+        /// <summary>Asks for "Perso" with a result of the history.</summary>
+        public void Reuse(DateTime date)
+        {
+            lock (_gate)
+            {
+                _reuse = date;
+                _target = null;
+                _mode = PowerMode.Unknown;
+            }
+            _wake.Set();
+        }
+
+        /// <summary>Gives a name to a result of the history.</summary>
+        public void Rename(DateTime date, string name)
+        {
+            lock (_gate) _names.Enqueue(new KeyValuePair<DateTime, string>(date, name));
             _wake.Set();
         }
 
@@ -133,7 +158,8 @@ namespace LenovoPowerSwitch
                 Quietly(new CpuCap(Installer.CapBackup).Restore);
                 int? highest = meter.ReadHighestMhz();
                 meter.Rest();
-                var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), clock, meter, games, NoteUse, () => DateTime.UtcNow);
+                var history = new History(Path.Combine(Installer.Folder, "historique.txt"));
+                var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), history, clock, meter, games, NoteUse, () => DateTime.UtcNow);
                 while (!_stop)
                 {
                     var status = new Status { PluggedIn = PluggedIn, GpuHighestMhz = highest };
@@ -141,17 +167,24 @@ namespace LenovoPowerSwitch
                     Target? target;
                     bool edited;
                     bool? optimise;
+                    DateTime? reuse;
+                    KeyValuePair<DateTime, string>[] names;
                     lock (_gate)
                     {
                         mode = _mode;
                         target = _target;
                         edited = _edited;
                         optimise = _optimise;
+                        reuse = _reuse;
+                        names = _names.ToArray();
                         _mode = PowerMode.Unknown;
                         _target = null;
                         _optimise = null;
+                        _reuse = null;
+                        _names.Clear();
                     }
-                    string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué" : target.HasValue ? "Perso non appliqué" : null;
+                    string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué" : target.HasValue || reuse.HasValue ? "Perso non appliqué" : null;
+                    Quietly(() => { foreach (var pair in names) history.Rename(pair.Key, pair.Value); });
                     try
                     {
                         if (firmware == null) firmware = new Firmware();
@@ -166,10 +199,11 @@ namespace LenovoPowerSwitch
                             if (control.Active) control.Stop(firmware, status.PluggedIn);
                             firmware.ChangeMode(mode);
                         }
-                        else if (target.HasValue)
+                        else if (target.HasValue || reuse.HasValue)
                         {
                             if (!status.PluggedIn) throw new InvalidOperationException("Branche d'abord le PC sur secteur.");
-                            control.Start(firmware, target.Value, edited);
+                            if (reuse.HasValue) control.Reuse(firmware, reuse.Value);
+                            else control.Start(firmware, target.Value, edited);
                         }
                         if (optimise == true) control.Optimise();
                         if (optimise == false) control.StopOptimising();
@@ -199,6 +233,7 @@ namespace LenovoPowerSwitch
                             continue;
                         }
                     }
+                    status.History = history.Entries;
                     Post(() => Updated?.Invoke(status));
                     _wake.WaitOne(control.Active ? TargetPeriodMs : PeriodMs);
                 }

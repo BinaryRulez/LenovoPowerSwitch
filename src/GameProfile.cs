@@ -60,6 +60,24 @@ namespace LenovoPowerSwitch
         /// <summary>The settings to apply. Power is never null.</summary>
         public Dictionary<PowerLimit, int> Power;
         public int GpuMhz;
+
+        /// <summary>For a line of a text file.</summary>
+        public IEnumerable<string> Fields()
+        {
+            string Text(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+            return new[] { Text(Fps), Rpm.ToString(CultureInfo.InvariantCulture), Text(Cpu), Text(Gpu), GpuMhz.ToString(CultureInfo.InvariantCulture) }.Concat(Power.Select(p => p.Key + ":" + p.Value));
+        }
+
+        /// <param name="first">Where the fields start.</param>
+        public static HeldResult Parse(string[] parts, int first)
+        {
+            double Number(int i) => double.Parse(parts[first + i], CultureInfo.InvariantCulture);
+            return new HeldResult
+            {
+                Fps = Number(0), Rpm = int.Parse(parts[first + 1]), Cpu = Number(2), Gpu = Number(3), GpuMhz = int.Parse(parts[first + 4]),
+                Power = parts.Skip(first + 5).Select(p => p.Split(':')).ToDictionary(p => (PowerLimit)Enum.Parse(typeof(PowerLimit), p[0]), p => int.Parse(p[1])),
+            };
+        }
     }
 
     /// <summary>
@@ -127,11 +145,7 @@ namespace LenovoPowerSwitch
             var lines = new List<string> { "version=2", "fps=" + Text(BaseFps), "gpu=" + GpuTop, "lowest=" + Lowest };
             foreach (var pair in Trials)
                 lines.Add("knob=" + pair.Key + ";" + Start[pair.Key] + ";" + string.Join(";", pair.Value.Select(t => t.Value + ":" + Text(t.Share) + ":" + Text(t.Cpu) + ":" + Text(t.Gpu))));
-            foreach (var pair in Results)
-            {
-                var r = pair.Value;
-                lines.Add("level=" + pair.Key + ";" + Text(r.Fps) + ";" + r.Rpm + ";" + Text(r.Cpu) + ";" + Text(r.Gpu) + ";" + r.GpuMhz + ";" + string.Join(";", r.Power.Select(p => p.Key + ":" + p.Value)));
-            }
+            foreach (var pair in Results) lines.Add("level=" + pair.Key + ";" + string.Join(";", pair.Value.Fields()));
             string path = PathOf(folder, Game);
             File.WriteAllLines(path + ".new", lines);
             File.Delete(path);
@@ -164,11 +178,7 @@ namespace LenovoPowerSwitch
                                 .Select(p => new Trial { Value = int.Parse(p[0]), Share = Number(p[1]), Cpu = Number(p[2]), Gpu = Number(p[3]) }).ToList();
                             break;
                         case "level":
-                            profile.Results[int.Parse(parts[0])] = new HeldResult
-                            {
-                                Fps = Number(parts[1]), Rpm = int.Parse(parts[2]), Cpu = Number(parts[3]), Gpu = Number(parts[4]), GpuMhz = int.Parse(parts[5]),
-                                Power = parts.Skip(6).Select(p => p.Split(':')).ToDictionary(p => (PowerLimit)Enum.Parse(typeof(PowerLimit), p[0]), p => int.Parse(p[1])),
-                            };
+                            profile.Results[int.Parse(parts[0])] = HeldResult.Parse(parts, 1);
                             break;
                     }
                 }
