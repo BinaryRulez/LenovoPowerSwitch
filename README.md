@@ -32,7 +32,9 @@ Le programme cherche le plus de FPS pour le ventilateur choisi, dans ton jeu.
 
 1. Dans le jeu, enlève V-Sync et la limite de FPS, et reste sur une scène fixe.
 2. Dans Perso, choisis le ventilateur, puis clique sur « Optimiser ».
-3. Reviens dans le jeu et n'y touche plus. Une notification annonce la fin, après 15 à 20 minutes environ.
+3. Reviens dans le jeu et n'y touche plus. L'avancement s'affiche en haut à droite de l'écran, puis le résultat, après 15 à 20 minutes environ.
+
+L'avancement ne peut pas s'afficher sur un vrai plein écran exclusif : choisis « fenêtre sans bordure » dans le jeu.
 
 Il change un réglage à la fois et mesure son effet sur les FPS et la température : ces effets s'affichent à côté des curseurs. Il en déduit les meilleures valeurs, les essaie jusqu'à ce que les températures soient stables, corrige, et recommence. Si tu quittes le jeu, il attend.
 

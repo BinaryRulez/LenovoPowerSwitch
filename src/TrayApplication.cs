@@ -17,6 +17,8 @@ namespace LenovoPowerSwitch
         private readonly NotifyIcon _tray;
         private readonly UpdateMenu _updates;
         private readonly SwitchForm _window;
+        private readonly Overlay _overlay;
+        private bool _learning;
         private readonly MessageWindow _messages = new MessageWindow();
         private readonly Monitor _monitor;
 
@@ -25,6 +27,7 @@ namespace LenovoPowerSwitch
             float scale;
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
             _window = new SwitchForm(scale); // also installs the WinForms synchronization context
+            _overlay = new Overlay(scale);
             _window.ModeRequested += Select;
             _bold = new Font(_menu.Font, FontStyle.Bold);
 
@@ -43,7 +46,10 @@ namespace LenovoPowerSwitch
 
             Updater.CleanUp();
             _tray = new NotifyIcon { ContextMenuStrip = _menu, Text = "LenovoPowerSwitch" };
-            _updates = new UpdateMenu(_tray, "LenovoPowerSwitch", Updater.Current, FindUpdate, () => true);
+            _updates = new UpdateMenu(_tray, "LenovoPowerSwitch", Updater.Current, FindUpdate, () => true)
+            {
+                Obstacle = () => _learning ? "« Optimiser » est en cours. Installe la mise à jour quand il aura terminé." : null,
+            };
             _menu.Items.Add(new ToolStripSeparator());
             _updates.AddTo(_menu.Items);
             _menu.Items.Add("LenovoPowerSwitch " + Updater.Current + " sur GitHub", null, (s, e) =>
@@ -60,7 +66,11 @@ namespace LenovoPowerSwitch
             _monitor = new Monitor();
             _monitor.Updated += ShowStatus;
             _monitor.Failed += (title, reason) => _updates.Notify(title, reason, ToolTipIcon.Warning);
-            _monitor.Optimised += answer => _updates.Notify("Optimiser a terminé", answer, ToolTipIcon.Info);
+            _monitor.Optimised += answer =>
+            {
+                _overlay.ShowResult(answer);
+                _updates.Notify("Optimiser a terminé", answer, ToolTipIcon.Info);
+            };
             _window.SetTarget(_monitor.Target);
             _monitor.Start();
         }
@@ -87,6 +97,8 @@ namespace LenovoPowerSwitch
         private void ShowStatus(Status status)
         {
             _window.ShowStatus(status);
+            _overlay.ShowStatus(status);
+            _learning = status.Target?.Learning == true;
             ShowIcon(status.ShownMode);
             string temperatures = "CPU " + SwitchForm.Degrees(status.Cpu) + " · GPU " + SwitchForm.Degrees(status.Gpu);
             _tray.Text = status.ModeName + "\n" + temperatures + (status.Fan.HasValue ? "\n" + SwitchForm.Rpm(status.Fan.Value) : ""); // 63 characters at most
@@ -108,6 +120,7 @@ namespace LenovoPowerSwitch
         {
             _tray.Visible = false;
             _window.Hide();
+            _overlay.Hide();
             ExitThread();
         }
 
@@ -121,6 +134,7 @@ namespace LenovoPowerSwitch
                 _updates.Dispose();
                 _menu.Dispose();
                 _window.Dispose();
+                _overlay.Dispose();
                 _bold.Dispose();
                 foreach (var icon in _icons.Values) icon.Dispose();
             }

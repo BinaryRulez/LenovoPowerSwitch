@@ -53,6 +53,7 @@ namespace LenovoPowerSwitch
         public string Step = "", Message;
         public double Progress;
         public int SecondsLeft;
+        public int MinutesLeft => Math.Max(1, (int)Math.Round(SecondsLeft / 60.0));
     }
 
     /// <summary>
