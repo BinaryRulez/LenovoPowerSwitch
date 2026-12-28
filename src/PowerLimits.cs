@@ -53,32 +53,42 @@ namespace LenovoPowerSwitch
         public static readonly PowerLimit[] Adjustable =
         {
             PowerLimit.GpuPower, PowerLimit.GpuTemperature, PowerLimit.GpuDynamicBoost, PowerLimit.GpuOffsetOnMains, PowerLimit.GpuToCpu,
-            PowerLimit.CpuInGame, PowerLimit.CpuSustained, PowerLimit.CpuBoost, PowerLimit.CpuPeak,
+            PowerLimit.CpuInGame, PowerLimit.CpuSustained, PowerLimit.CpuBoost, PowerLimit.CpuPeak, PowerLimit.CpuTemperature,
         };
 
-        /// <summary>The value of each limit for a target, always one that the firmware allows.</summary>
-        public static Dictionary<PowerLimit, int> For(Target target, IEnumerable<PowerRange> ranges)
+        public static readonly PowerLimit[] Processor = { PowerLimit.CpuInGame, PowerLimit.CpuSustained, PowerLimit.CpuBoost, PowerLimit.CpuPeak };
+
+        /// <summary>What gives power to the graphics card.</summary>
+        public static readonly PowerLimit[] GraphicsCard = { PowerLimit.GpuPower, PowerLimit.GpuDynamicBoost, PowerLimit.GpuOffsetOnMains };
+
+        /// <summary>The values of a factory mode, always ones that the custom mode allows.</summary>
+        public static Dictionary<PowerLimit, int> Factory(PowerMode mode, IEnumerable<PowerRange> ranges)
         {
-            var all = ranges.ToDictionary(r => r.Limit);
             var plan = new Dictionary<PowerLimit, int>();
-            foreach (var range in all.Values)
+            foreach (var range in ranges)
             {
-                if (range.Max <= range.Min || !range.Factory.TryGetValue(target.PowerSource, out int value)) continue;
+                if (range.Max <= range.Min || !range.Factory.TryGetValue(mode, out int value)) continue;
                 if (value < 0 || value == 0 && range.Limit < PowerLimit.GpuDynamicBoost) continue; // no limit given for the processor
-                if (target.Mode == PowerMode.Custom && target.Power != null && target.Power.TryGetValue(range.Limit, out int chosen)) value = chosen;
                 plan[range.Limit] = range.Snap(value);
-            }
-            if (target.Mode == PowerMode.Custom)
-            {
-                AtLeast(plan, all, PowerLimit.CpuBoost, PowerLimit.CpuSustained);
-                AtLeast(plan, all, PowerLimit.CpuPeak, PowerLimit.CpuBoost);
             }
             return plan;
         }
 
-        private static void AtLeast(Dictionary<PowerLimit, int> plan, Dictionary<PowerLimit, PowerRange> ranges, PowerLimit limit, PowerLimit other)
+        /// <summary>The value of each limit for the settings of the user, always one that the firmware allows.</summary>
+        public static Dictionary<PowerLimit, int> For(Target target, IReadOnlyList<PowerRange> ranges)
         {
-            if (plan.TryGetValue(limit, out int value) && plan.TryGetValue(other, out int least) && value < least) plan[limit] = ranges[limit].Snap(least);
+            var plan = Factory(target.Copied, ranges);
+            if (target.Power != null)
+                foreach (var pair in target.Power)
+                    if (plan.ContainsKey(pair.Key)) plan[pair.Key] = ranges.First(r => r.Limit == pair.Key).Snap(pair.Value);
+            AtLeast(plan, ranges, PowerLimit.CpuBoost, PowerLimit.CpuSustained);
+            AtLeast(plan, ranges, PowerLimit.CpuPeak, PowerLimit.CpuBoost);
+            return plan;
+        }
+
+        private static void AtLeast(Dictionary<PowerLimit, int> plan, IReadOnlyList<PowerRange> ranges, PowerLimit limit, PowerLimit other)
+        {
+            if (plan.TryGetValue(limit, out int value) && plan.TryGetValue(other, out int least) && value < least) plan[limit] = ranges.First(r => r.Limit == limit).Snap(least);
         }
     }
 }

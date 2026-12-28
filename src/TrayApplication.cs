@@ -13,8 +13,6 @@ namespace LenovoPowerSwitch
         private readonly Dictionary<PowerMode, ToolStripMenuItem> _modeItems = new Dictionary<PowerMode, ToolStripMenuItem>();
         private readonly ContextMenuStrip _menu = new ContextMenuStrip();
         private readonly ToolStripMenuItem _temperatures = new ToolStripMenuItem("…") { Enabled = false };
-        private readonly ToolStripMenuItem _custom;
-        private bool _customActive;
         private readonly Font _bold;
         private readonly NotifyIcon _tray;
         private readonly UpdateMenu _updates;
@@ -30,21 +28,15 @@ namespace LenovoPowerSwitch
             _window.ModeRequested += Select;
             _bold = new Font(_menu.Font, FontStyle.Bold);
 
-            _window.TargetRequested += target => _monitor.Request(target);
-            _window.EcoTestRun += part => _monitor.RunEcoTest(part);
+            _window.TargetRequested += (target, edited) => _monitor.Request(target, edited);
+            _window.OptimiseRequested += start => _monitor.Optimise(start);
             foreach (var mode in PowerModes.Choices)
             {
                 var item = new ToolStripMenuItem(mode.Name(), LetterIcon.CreateBitmap(mode.Color(), _menu.ImageScalingSize.Width), (s, e) => Select(mode));
-                item.Visible = !mode.IsOwn(); // until the PC is known to allow it
+                item.Visible = mode != PowerMode.Custom; // until the PC is known to allow it
                 _modeItems[mode] = item;
                 _menu.Items.Add(item);
             }
-            _custom = new ToolStripMenuItem("", null, (s, e) =>
-            {
-                if (_customActive) Select(_window.Target.PowerSource);
-                else _monitor.Request(_window.Target);
-            }) { Visible = false };
-            _menu.Items.Add(_custom);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_temperatures);
             _menu.Items.Add("Ouvrir la fenêtre", null, (s, e) => _window.BringUp());
@@ -68,8 +60,8 @@ namespace LenovoPowerSwitch
             _monitor = new Monitor();
             _monitor.Updated += ShowStatus;
             _monitor.Failed += (title, reason) => _updates.Notify(title, reason, ToolTipIcon.Warning);
-            _monitor.Tested += answer => _updates.Notify("ECO Test terminé", answer, ToolTipIcon.Info);
-            _window.SetTargets(_monitor.Targets);
+            _monitor.Optimised += answer => _updates.Notify("Optimiser a terminé", answer, ToolTipIcon.Info);
+            _window.SetTarget(_monitor.Target);
             _monitor.Start();
         }
 
@@ -81,8 +73,7 @@ namespace LenovoPowerSwitch
 
         private void Select(PowerMode mode)
         {
-            if (mode == PowerMode.Custom) _monitor.Request(_window.TargetOf(mode)); // never without its settings
-            else if (mode == PowerMode.EcoTest) _monitor.RequestEcoTest();
+            if (mode == PowerMode.Custom) _monitor.Request(_window.Target, false);
             else _monitor.Request(mode);
         }
 
@@ -95,22 +86,15 @@ namespace LenovoPowerSwitch
 
         private void ShowStatus(Status status)
         {
-            _window.ShowStatus(status); // first: it tells which target belongs to the mode
-            var target = status.Target;
-            _customActive = target != null;
-            bool custom = target != null && !target.Paused;
+            _window.ShowStatus(status);
             ShowIcon(status.ShownMode);
             string temperatures = "CPU " + SwitchForm.Degrees(status.Cpu) + " · GPU " + SwitchForm.Degrees(status.Gpu);
-            string name = custom ? status.ShownMode.CustomName() : status.ModeName;
-            _tray.Text = name + "\n" + temperatures + (status.Fan.HasValue ? "\n" + SwitchForm.Rpm(status.Fan.Value) : ""); // 63 characters at most
+            _tray.Text = status.ModeName + "\n" + temperatures + (status.Fan.HasValue ? "\n" + SwitchForm.Rpm(status.Fan.Value) : ""); // 63 characters at most
             _temperatures.Text = temperatures;
             foreach (var pair in _modeItems)
                 // Same rule as Lenovo Vantage: performance only on mains power.
-                ShowItem(pair.Value, pair.Key.Name(), pair.Key == status.ShownMode, status.Error == null && (pair.Key != PowerMode.Performance && !pair.Key.IsOwn() || status.PluggedIn));
-            _modeItems[PowerMode.Custom].Visible = _modeItems[PowerMode.EcoTest].Visible = status.FanLadder != null;
-            _custom.Visible = status.FanLadder != null && _window.Target.Mode != PowerMode.Custom && status.EcoTest == null;
-            if (status.FanLadder != null)
-                ShowItem(_custom, _window.Target.Mode.CustomName() + " : " + SwitchForm.Describe(_window.Target, status.FanLadder), custom, status.PluggedIn || target != null);
+                ShowItem(pair.Value, pair.Key.Name(), pair.Key == status.ShownMode, status.Error == null && (pair.Key < PowerMode.Performance || status.PluggedIn));
+            _modeItems[PowerMode.Custom].Visible = status.FanLadder != null;
         }
 
         private void ShowItem(ToolStripMenuItem item, string text, bool active, bool available)

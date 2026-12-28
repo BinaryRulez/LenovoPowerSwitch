@@ -1,24 +1,15 @@
 using System;
 using System.ComponentModel;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 
 namespace LenovoPowerSwitch
 {
-    internal interface ICpuCap
-    {
-        /// <param name="mhz">0 = no limit.</param>
-        void Set(uint mhz);
-        /// <summary>Puts back what the user had.</summary>
-        void Restore();
-    }
-
     /// <summary>
-    /// The "maximum processor frequency" of the active Windows power plan, on mains power. Windows keeps it after a restart:
-    /// the values from before are saved in a file first, and put back when the program stops or, after a crash, starts again.
+    /// The versions before 1.5.0 changed the "maximum processor frequency" of the Windows power plan, which this Legion does
+    /// not respect. Windows keeps it after a restart: the values from before are in a file, and are put back once.
     /// </summary>
-    internal sealed class CpuCap : ICpuCap
+    internal sealed class CpuCap
     {
         private static Guid _processor = new Guid("54533251-82be-4824-96c1-47b60b740d00");
         private static readonly Guid Frequency = new Guid("75b0ae3f-bce0-45a7-8c89-c9611c25e100"),
@@ -27,15 +18,6 @@ namespace LenovoPowerSwitch
         private readonly string _backup;
 
         public CpuCap(string backupFile) => _backup = backupFile;
-
-        public void Set(uint mhz)
-        {
-            var plan = Active;
-            if (Load(out var saved, out _, out _) && saved != plan) Restore(); // another plan was chosen meanwhile
-            if (!File.Exists(_backup))
-                File.WriteAllText(_backup, string.Format(CultureInfo.InvariantCulture, "{0};{1};{2}", plan, Read(plan, Frequency) ?? 0, Read(plan, FrequencyFast) ?? 0));
-            Apply(plan, mhz, mhz);
-        }
 
         public void Restore()
         {
@@ -63,7 +45,7 @@ namespace LenovoPowerSwitch
             if (plan == Active) Check(PowerSetActiveScheme(IntPtr.Zero, ref plan)); // takes effect now
         }
 
-        private static Guid Active
+        internal static Guid Active
         {
             get
             {

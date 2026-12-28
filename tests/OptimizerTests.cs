@@ -1,0 +1,258 @@
+using System;
+using System.IO;
+using System.Linq;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace LenovoPowerSwitch.Tests
+{
+    public sealed class OptimizerTests : PersoBase
+    {
+        public OptimizerTests(ITestOutputHelper output) : base(output) { }
+
+        /// <returns>Seconds taken.</returns>
+        private int Learn(int level, bool capped = false)
+        {
+            Pc.Game = Pc.Game ?? Witcher;
+            Control.Start(Pc, Perso(level, capped: capped));
+            Control.Optimise();
+            int seconds = 0;
+            double progress = 0;
+            string step = "";
+            while (Now.Learning)
+            {
+                Run(1);
+                Assert.True(++seconds < 2400, "never ends: " + Now.Step);
+                var status = Now;
+                if (!status.Learning) break;
+                Assert.True(status.Step == "Mesure de départ" || status.Progress >= progress - 0.1, status.Step + " " + progress + " → " + status.Progress);
+                progress = status.Progress;
+                if (status.Step != step) Output.WriteLine(seconds + " s, " + Math.Round(100 * progress) + " %: " + (step = status.Step));
+            }
+            Output.WriteLine(seconds + " s: " + Control.Finished);
+            foreach (string line in Directory.GetFiles(Games).SelectMany(File.ReadAllLines)) Output.WriteLine(line);
+            return seconds;
+        }
+
+        /// <summary>The most FPS that this simulated PC can give for a fan level, all combinations tried.</summary>
+        private double Possible(int level)
+        {
+            var limits = HeatLimits.For(Pc.ReadFanCurves(), level);
+            double fans = Math.Pow(3700.0 / SimulatedLegion.Ladder[level - 1], 0.35), best = 0;
+            for (double cpu = 30; cpu <= 60; cpu++)
+                for (double gpu = 20; gpu < 110; gpu += 0.5)
+                {
+                    if (Pc.Room + (1.15 * cpu + 0.1 * gpu) * fans > limits.Cpu + 0.5 || Pc.Room + (0.72 * gpu + 0.15 * cpu) * fans > limits.Gpu + 0.5) continue;
+                    best = Math.Max(best, Math.Min(46 / Pc.Quality * Math.Pow((gpu - 15) / 40, 0.35 * 0.85), 60 * Math.Pow(83 * cpu / 2900, 0.8)));
+                }
+            return best;
+        }
+
+        [Theory]
+        [InlineData(5, 1, false)]
+        [InlineData(6, 1, false)]
+        [InlineData(8, 1, false)]
+        [InlineData(8, 1, true)]
+        [InlineData(8, 0.6, true)]
+        [InlineData(10, 1, false)]
+        public void Finds_about_the_most_fps_for_the_fan(int level, double quality, bool capped)
+        {
+            Pc.Quality = quality;
+            int seconds = Learn(level, capped);
+            var result = Now.Result;
+            Assert.True(Now.Exact);
+            Output.WriteLine($"possible {Possible(level):0.0}, found {result.Fps:0.0}");
+            Assert.InRange(result.Fps, 0.93 * Possible(level), 1.03 * Possible(level));
+            Assert.InRange(seconds, 0, 1500);
+            Run(300);
+            int loud = 0;
+            double fps = 0;
+            Run(1800, () =>
+            {
+                fps += Pc.Fps / 1800;
+                if (Pc.Rpm > SimulatedLegion.Ladder[level - 1] + 100) loud++;
+            });
+            Output.WriteLine($"then {fps:0.0} FPS, too fast {loud} s of 1800, {Pc.Cpu:0} and {Pc.Gpu:0} °C");
+            Assert.InRange(loud, 0, 180);
+            Assert.True(fps > 0.95 * result.Fps);
+        }
+
+        [Fact]
+        public void Tells_the_effect_of_each_setting()
+        {
+            Learn(8);
+            var profile = Now.Profile;
+            Assert.Equal(Knobs.All, profile.Trials.Keys.OrderBy(k => k).ToArray());
+            var clock = profile.Trials[Knob.GpuClock];
+            Assert.True(clock[0].Share < 0.8 && clock[0].Gpu < -5);
+            var processor = profile.Trials[Knob.CpuInGame];
+            Assert.True(processor.Last().Cpu > 10);
+            Assert.InRange(processor.Last().Share, 0.97, 1.03); // the graphics card is the limit
+        }
+
+        [Fact]
+        public void A_faster_fan_uses_what_was_learnt()
+        {
+            int first = Learn(6);
+            double slow = Now.Result.Fps;
+            int again = Learn(8);
+            Assert.True(Now.Result.Fps >= slow);
+            Assert.True(again < 0.75 * first, again + " s after " + first);
+            var target = Now.Target;
+            target.FanLevel = 7; // not learnt: the settings of the slower one
+            Control.Start(Pc, target, false);
+            Assert.False(Now.Exact);
+            Assert.Equal(slow, Now.Result.Fps, 3);
+            target.FanLevel = 5;
+            Control.Start(Pc, target, false);
+            Assert.Null(Now.Result);
+        }
+
+        [Fact]
+        public void The_settings_come_back_with_the_game()
+        {
+            Learn(8);
+            Run(70);
+            var found = Now.Result;
+            int watts = found.Power[PowerLimit.CpuInGame];
+            Control.Suspend(Pc, true);
+            Assert.Equal(0, Pc.CardLimit);
+
+            Pc.Game = null;
+            Control = NewControl();
+            Assert.Null(Control.Recover(Pc, true));
+            Run(5);
+            Assert.Null(Now.Result);
+            Assert.Equal(55, Pc.Limits[PowerLimit.CpuInGame]); // the general settings
+            Pc.Game = Witcher;
+            Run(3);
+            Assert.Equal(found.Fps, Now.Result.Fps, 3);
+            Assert.Equal(found.Power, Now.Target.Power);
+
+            Pc.Game = null;
+            Pc.GameClosed = true;
+            Run(3);
+            Assert.Null(Now.Result);
+            Assert.Equal(55, Pc.Limits[PowerLimit.CpuInGame]);
+            Output.WriteLine(watts + " W");
+        }
+
+        [Fact]
+        public void A_slider_changes_the_settings_of_the_game_in_front_only()
+        {
+            Learn(8);
+            var target = Now.Target;
+            target.Power = target.Power.ToDictionary(p => p.Key, p => p.Key == PowerLimit.CpuInGame ? 41 : p.Value);
+            Control.Start(Pc, target);
+            Run(2);
+            Assert.Equal(41, Pc.Limits[PowerLimit.CpuInGame]);
+            Assert.Equal(0, Now.Result.Fps);
+            Assert.Equal(41, GameProfile.Load(Games, Witcher).Results[8].Power[PowerLimit.CpuInGame]);
+            Pc.Game = null;
+            Pc.GameClosed = true;
+            Run(3);
+            Assert.Equal(55, Pc.Limits[PowerLimit.CpuInGame]);
+        }
+
+        [Fact]
+        public void Waits_while_the_game_is_not_in_front()
+        {
+            Control.Start(Pc, Perso(8));
+            Control.Optimise();
+            Run(20);
+            Assert.True(Now.WaitsForGame);
+            Pc.Game = Witcher;
+            Run(30);
+            Assert.False(Now.WaitsForGame);
+            double progress = Now.Progress;
+            Pc.Game = null;
+            Run(60);
+            Assert.True(Now.WaitsForGame);
+            Assert.Equal(progress, Now.Progress);
+            Pc.GameClosed = true;
+            Run(1);
+            Assert.False(Now.Learning);
+            Assert.NotNull(Now.Message);
+            Assert.True(Control.Active);
+        }
+
+        [Fact]
+        public void Another_graphics_quality_is_learnt_again()
+        {
+            Learn(8);
+            double before = Now.Result.Fps;
+            Pc.Quality = 0.7;
+            Learn(8);
+            Assert.True(Now.Result.Fps > 1.15 * before);
+        }
+
+        [Fact]
+        public void An_fps_cap_is_reported()
+        {
+            Pc.FpsCap = 25;
+            Learn(8);
+            Assert.Contains("V-Sync", Now.Message);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Works_without_the_limit_of_the_graphics_card(bool refused)
+        {
+            Pc.RefusesCardLimit = refused;
+            Pc.IgnoresCardLimit = !refused;
+            Learn(8);
+            Assert.True(Now.CardRefuses);
+            Assert.DoesNotContain(Knob.GpuClock, Now.Profile.Trials.Keys);
+            Run(300);
+            int loud = 0;
+            Run(1800, () => loud += Pc.Rpm > 3800 ? 1 : 0);
+            Assert.InRange(loud, 0, 270);
+        }
+
+        [Fact]
+        public void An_impossible_fan_is_said()
+        {
+            Pc.Room = 45;
+            Learn(2);
+            Assert.Contains("Aucun réglage", Now.Message);
+        }
+
+        [Fact]
+        public void A_crash_while_learning_does_not_start_again_by_itself()
+        {
+            Control.Start(Pc, Perso(8, capped: true));
+            Run(70);
+            Pc.Game = Witcher;
+            Control.Optimise();
+            Run(100);
+            Control = NewControl();
+            Assert.NotNull(Control.Recover(Pc, true));
+            Assert.Equal(PowerMode.Balanced, Pc.Mode);
+            Assert.Equal(FanTable.For(1), Pc.Table);
+            Assert.Equal(0, Pc.CardLimit);
+        }
+
+        [Fact]
+        public void A_hotter_scene_is_slowed_down()
+        {
+            Learn(8);
+            Run(60);
+            double before = Pc.GpuWatts;
+            Pc.Room = 32;
+            Run(900);
+            int loud = 0;
+            Run(900, () => loud += Pc.Rpm > 3800 ? 1 : 0);
+            Assert.True(Pc.GpuWatts < before);
+            Assert.InRange(loud, 0, 135);
+        }
+
+        [Fact]
+        public void A_damaged_profile_is_ignored()
+        {
+            Directory.CreateDirectory(Games);
+            File.WriteAllText(Path.Combine(Games, Witcher + ".txt"), "version=2\r\nfps=6x\r\n");
+            Assert.Null(GameProfile.Load(Games, Witcher));
+        }
+    }
+}

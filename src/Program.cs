@@ -11,7 +11,7 @@ namespace LenovoPowerSwitch
     /// <summary>
     /// Without options: installs itself, or shows the window when it is the installed copy.
     /// --tray: the program itself (started by the scheduled task). --install, --uninstall: with administrator rights.
-    /// --quiet: no message box.
+    /// --guard: puts the fans back if the program, whose process number follows, is killed. --quiet: no message box.
     /// </summary>
     internal static class Program
     {
@@ -54,6 +54,9 @@ namespace LenovoPowerSwitch
                             if (!first) return 0;
                             using (var application = new TrayApplication()) Application.Run(application);
                         }
+                        return 0;
+                    case "--guard":
+                        Monitor.Guard(int.Parse(args.Last()));
                         return 0;
                     default:
                         throw new ArgumentException("Option inconnue : " + option);

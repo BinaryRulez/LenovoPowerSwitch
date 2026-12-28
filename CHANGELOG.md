@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.0] - 2026-12-28
+
+- « Optimiser », dans Perso : le programme cherche le plus de FPS pour le ventilateur choisi. Il montre l'effet de chaque réglage sur les FPS et la température, et enregistre le résultat pour chaque jeu.
+- Plafond du ventilateur à 3 700 tr/min, sans Lenovo Vantage. Le programme vérifie que le PC l'accepte, et le dit sinon.
+- Perso tient le ventilateur avec la fréquence de la carte graphique et les puissances du processeur. La limite de fréquence de Windows, que le Legion ne respecte pas, n'est plus utilisée.
+- Nouveaux curseurs : fréquence de la carte graphique, température maximale du processeur.
+- ECO, Équilibré et Performance n'ont plus de bouton « Activer » : ce sont les modes d'usine.
+- « ECO Test » est retiré.
+
 ## [1.4.2] - 2026-12-27
 
 - Version intermédiaire : nouveau mode « ECO Test ». Il cherche si le PC peut garder la ventilation du mode ECO quand on change d'autres réglages.
