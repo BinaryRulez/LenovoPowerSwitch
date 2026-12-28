@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.9.0] - 2026-12-28
+
+- Historique : la case « Seulement le jeu en cours » masque les optimisations des autres jeux. Sans jeu ouvert, tout s'affiche. Le choix est gardé.
+
 ## [1.8.0] - 2026-12-28
 
 - Historique : l'étoile met une optimisation en favori. Elle reste en haut de la liste, avec un cadre doré.

@@ -400,6 +400,22 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
+        public void The_history_can_show_only_the_game_being_played()
+        {
+            var result = new HeldResult { Fps = 50, Rpm = 3700, Power = PowerPlan.Factory(PowerMode.Eco, SimulatedLegion.Ranges) };
+            Results.Add(new[] { Witcher, "nwmain.exe", Witcher }.Select((game, i) => new HistoryEntry { Date = new DateTime(2026, 12, 1 + i), Game = game, Goal = new Goal(8, 0), Result = result }).ToArray());
+            int Shown(string lastSeen, params string[] open) => History.Only(Results.Entries, Results.Running(lastSeen, open.Contains)).Length;
+            Assert.Equal(3, Shown(null));
+            Assert.Equal(2, Shown(null, Witcher, "other.exe"));
+            Assert.Equal(1, Shown("nwmain.exe", "nwmain.exe", Witcher)); // both open: the one played last
+            Assert.Equal(2, Shown("nwmain.exe", Witcher)); // closed since
+            Assert.Equal(0, Shown("other.exe", "other.exe", Witcher)); // nothing yet for this one
+            var file = new TargetFile(FilePath) { OnlyRunning = true };
+            file.Save();
+            Assert.True(new TargetFile(FilePath).OnlyRunning);
+        }
+
+        [Fact]
         public void The_history_starts_with_the_results_of_the_earlier_versions()
         {
             Learn(8);

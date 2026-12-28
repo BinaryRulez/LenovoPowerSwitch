@@ -74,6 +74,8 @@ namespace LenovoPowerSwitch
                 _updates.Notify("Optimiser a terminé", answer, ToolTipIcon.Info);
             };
             _window.SetTarget(_monitor.Target);
+            _window.SetOnlyRunning(_monitor.OnlyRunning);
+            _window.OnlyRunningChanged += only => _monitor.ShowOnlyRunning(only);
             _monitor.Start();
         }
 

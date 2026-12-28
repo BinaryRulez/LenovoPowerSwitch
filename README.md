@@ -48,7 +48,7 @@ Coche « Pas plus de 80 °C » et choisis la valeur, de 60 à 95 °C. Elle vaut 
 
 ### Historique
 
-À droite de la fenêtre, chaque résultat d'« Optimiser » avec son jeu, sa date, ses FPS et la vitesse du ventilateur. Écris un nom, puis Entrée. « Remettre en marche » reprend ses réglages et son ventilateur dans ce jeu. L'étoile garde une optimisation en haut de la liste, avec un cadre doré. La croix la supprime, après un second clic.
+À droite de la fenêtre, chaque résultat d'« Optimiser » avec son jeu, sa date, ses FPS et la vitesse du ventilateur. Écris un nom, puis Entrée. « Remettre en marche » reprend ses réglages et son ventilateur dans ce jeu. L'étoile garde une optimisation en haut de la liste, avec un cadre doré. La croix la supprime, après un second clic. « Seulement le jeu en cours » masque les autres jeux ; sans jeu ouvert, tout s'affiche.
 
 ## Sécurités
 
