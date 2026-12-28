@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace LenovoPowerSwitch
@@ -73,6 +74,7 @@ namespace LenovoPowerSwitch
 
         private readonly TargetFile _file;
         private readonly string _games;
+        private readonly History _history;
         private readonly ICpuClock _clock;
         private readonly IGpuMeter _meter;
         private readonly IGameWatch _watch;
@@ -111,11 +113,13 @@ namespace LenovoPowerSwitch
         private string _message;
 
         /// <param name="games">Folder of the settings of each game.</param>
+        /// <param name="history">Receives each result.</param>
         /// <param name="inUse">Told before the custom mode starts, with the mode to put back, and with null once it is put back.</param>
-        public TargetControl(TargetFile file, string games, ICpuClock clock, IGpuMeter meter, IGameWatch watch, Action<PowerMode?> inUse, Func<DateTime> now)
+        public TargetControl(TargetFile file, string games, History history, ICpuClock clock, IGpuMeter meter, IGameWatch watch, Action<PowerMode?> inUse, Func<DateTime> now)
         {
             _file = file;
             _games = games;
+            _history = history;
             _clock = clock;
             _meter = meter;
             _watch = watch;
@@ -133,6 +137,7 @@ namespace LenovoPowerSwitch
         public string Recover(IFirmware firmware, bool pluggedIn)
         {
             _meter.LimitMhz(0); // left by a crash
+            if (_history.IsNew && firmware.ReadFanLadder() is int[] ladder) FillHistory(ladder);
             if (_file.State == TargetState.Off) return null;
             if (_file.State == TargetState.On)
             {
@@ -200,6 +205,41 @@ namespace LenovoPowerSwitch
                 Stop(firmware, true);
                 throw;
             }
+        }
+
+        /// <summary>The results found before there was a history.</summary>
+        private void FillHistory(int[] ladder)
+        {
+            if (!Directory.Exists(_games)) return;
+            var found = new List<HistoryEntry>();
+            foreach (string path in Directory.GetFiles(_games, "*.txt"))
+            {
+                string game = Path.GetFileNameWithoutExtension(path);
+                foreach (var pair in GameProfile.Load(_games, game)?.Results ?? new Dictionary<int, HeldResult>())
+                {
+                    if (pair.Value.Fps == 0) continue; // changed by hand
+                    int level = pair.Key;
+                    while (level < ladder.Length && pair.Value.Rpm > HeatLimits.TooFast(ladder, level)) level++; // the speed really held
+                    found.Add(new HistoryEntry { Date = File.GetLastWriteTimeUtc(path), Game = game, Level = level, Result = pair.Value });
+                }
+            }
+            _history.Add(found.ToArray());
+        }
+
+        /// <summary>Puts a result of the history back in use for its game, with its fan speed.</summary>
+        public void Reuse(IFirmware firmware, DateTime date)
+        {
+            var entry = _history.Entries.FirstOrDefault(e => e.Date == date);
+            if (entry == null || Learning) return;
+            var profile = _profile?.Game == entry.Game ? _profile : GameProfile.Load(_games, entry.Game) ?? new GameProfile(entry.Game);
+            if (profile.Lowest > entry.Level) profile.Lowest = 0; // it was held that day
+            profile.Results[entry.Level] = entry.Result;
+            profile.Save(_games);
+            var target = _file.Target;
+            target.FanLevel = entry.Level;
+            target.Capped &= entry.Level <= FanTable.CapLevel;
+            _message = null;
+            Start(firmware, target, false);
         }
 
         /// <summary>The next seconds will be different: another fan speed, other settings, another game.</summary>
@@ -653,6 +693,7 @@ namespace LenovoPowerSwitch
             StopOptimising();
             _profile.Save(_games);
             var result = Result;
+            _history.Add(new HistoryEntry { Date = _now(), Game = _profile.Game, Level = Level, Result = result });
             Finished = _message ?? _profile.Game + " : " + (Level > _file.Target.FanLevel ? SwitchForm.Rpm(_ladder[_file.Target.FanLevel - 1]) + " impossible. Le mieux : " : "") + Math.Round(result.Fps) + " FPS à " + SwitchForm.Rpm(result.Rpm) + ".";
         }
 

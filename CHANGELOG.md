@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.6.0] - 2026-12-28
+
+- Historique des optimisations, à droite de la fenêtre : jeu, date, FPS et ventilateur de chacune. Chaque optimisation peut recevoir un nom et être remise en marche en un clic.
+- Les résultats encore enregistrés par les versions précédentes y figurent.
+
 ## [1.5.2] - 2026-12-28
 
 - « Optimiser » : quand la vitesse choisie est impossible dans le jeu, il trouve la plus basse que le PC tient, puis le plus de FPS à cette vitesse. Avant, il gardait le réglage le plus lent.

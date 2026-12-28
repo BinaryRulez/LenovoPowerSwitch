@@ -92,6 +92,7 @@ namespace LenovoPowerSwitch
         private readonly Label _cpu, _gpu, _fan, _message;
         private readonly List<Control> _readings = new List<Control>();
         private readonly TargetPanel _panel;
+        private readonly HistoryPanel _history;
         private readonly float _scale;
         private bool _wide;
 
@@ -101,6 +102,11 @@ namespace LenovoPowerSwitch
 
         /// <summary>"Optimiser": true to start, false to stop.</summary>
         public event Action<bool> OptimiseRequested;
+
+        /// <summary>A result of the history to put back in use.</summary>
+        public event Action<DateTime> ReuseRequested;
+        /// <summary>A result of the history, and its new name.</summary>
+        public event Action<DateTime, string> RenameRequested;
 
         /// <summary>The settings of "Perso" shown in the panel.</summary>
         public Target Target => _panel.Target;
@@ -142,9 +148,13 @@ namespace LenovoPowerSwitch
             _panel.Requested += (target, edited) => TargetRequested?.Invoke(target, edited);
             _panel.OptimiseRequested += start => OptimiseRequested?.Invoke(start);
             Controls.Add(_panel);
+            _history = new HistoryPanel(scale, new Size(Px(HistoryWidth), Px(PanelHeight))) { Location = new Point(Px(360 + PanelWidth + 12), Px(12)), Visible = false };
+            _history.UseRequested += date => ReuseRequested?.Invoke(date);
+            _history.Renamed += (date, name) => RenameRequested?.Invoke(date, name);
+            Controls.Add(_history);
         }
 
-        private const int PanelWidth = 500, PanelHeight = 626;
+        private const int PanelWidth = 500, PanelHeight = 626, HistoryWidth = 316;
 
         private Label AddReading(string title, int column, int y)
         {
@@ -192,7 +202,15 @@ namespace LenovoPowerSwitch
             {
                 _wide = true;
                 int right = Right, bottom = Bottom;
-                ClientSize = new Size(Px(360 + PanelWidth + 12), Px(PanelHeight + 24));
+                var area = Screen.FromControl(this).WorkingArea;
+                int width = Px(360 + PanelWidth + 12 + HistoryWidth + 12), height = Px(PanelHeight + 24);
+                ClientSize = new Size(width, height);
+                if (Width > area.Width || Height > area.Height) // a small screen: scroll bars instead of a part out of reach
+                {
+                    AutoScroll = true;
+                    AutoScrollMinSize = ClientSize;
+                    Size = new Size(Math.Min(area.Width, Width), Math.Min(area.Height, Height));
+                }
                 if (Visible) Location = new Point(Math.Max(0, right - Width), Math.Max(0, bottom - Height));
                 for (int i = 0; i < _buttons.Count; i++) _buttons[i].Bounds = new Rectangle(Px(12), Px(12 + 104 * i), Px(336), Px(94));
                 foreach (var button in _buttons) button.Visible = true;
@@ -201,6 +219,8 @@ namespace LenovoPowerSwitch
             if (!_wide) return;
             _panel.Visible = true;
             _panel.ShowStatus(status);
+            _history.Visible = true;
+            _history.ShowStatus(status);
         }
 
         /// <summary>Shows the window above the notification area.</summary>
@@ -209,7 +229,7 @@ namespace LenovoPowerSwitch
             if (!Visible)
             {
                 var area = Screen.PrimaryScreen.WorkingArea;
-                Location = new Point(area.Right - Width - Px(12), area.Bottom - Height - Px(12));
+                Location = new Point(Math.Max(area.Left, area.Right - Width - Px(12)), Math.Max(area.Top, area.Bottom - Height - Px(12)));
                 Show();
             }
             WindowState = FormWindowState.Normal;

@@ -15,6 +15,7 @@ namespace LenovoPowerSwitch.Tests
         private protected readonly ITestOutputHelper Output;
         private protected TargetControl Control;
         private protected PowerMode? InUse;
+        private protected History Results;
         private protected string End;
 
         protected PersoBase(ITestOutputHelper output)
@@ -29,7 +30,7 @@ namespace LenovoPowerSwitch.Tests
         private protected string Games => Path.Combine(Folder, "Jeux");
         private protected string FilePath => Path.Combine(Folder, "target.txt");
         private protected TargetState Saved => new TargetFile(FilePath).State;
-        private protected TargetControl NewControl() => new TargetControl(new TargetFile(FilePath), Games, Pc, Pc, Pc, mode => InUse = mode, () => Pc.Now);
+        private protected TargetControl NewControl() => new TargetControl(new TargetFile(FilePath), Games, Results = new History(Path.Combine(Folder, "historique.txt")), Pc, Pc, Pc, mode => InUse = mode, () => Pc.Now);
         private protected TargetStatus Now => Control.Describe(new Status());
 
         private protected static Target Perso(int fan, PowerMode copied = PowerMode.Balanced, bool capped = false, int mhz = 0, params (PowerLimit, int)[] power) =>

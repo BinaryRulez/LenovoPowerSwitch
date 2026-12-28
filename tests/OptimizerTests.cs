@@ -252,6 +252,52 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
+        public void A_result_of_the_history_can_be_named_and_used_again()
+        {
+            Learn(8, true);
+            Learn(6);
+            Assert.Equal(new[] { 6, 8 }, Results.Entries.Select(e => e.Level));
+            var first = Results.Entries[1];
+            Assert.False(first.Same(Witcher, Now.Result));
+            Results.Rename(first.Date, " Novigrad ; é=1 ");
+            Control.Stop(Pc, true);
+            Control = NewControl();
+            Assert.Null(Control.Recover(Pc, true));
+            first = Results.Entries[1];
+            Assert.Equal(("Novigrad ; é=1", Witcher, 8), (first.Name, first.Game, first.Level));
+
+            Control.Reuse(Pc, first.Date);
+            Run(5);
+            Assert.True(first.Same(Witcher, Now.Result));
+            Assert.Equal(8, Now.Target.FanLevel);
+            Assert.Equal(first.Result.GpuMhz, Pc.CardLimit);
+            Control.Reuse(Pc, Results.Entries[0].Date); // the other one, without stopping
+            Run(5);
+            Assert.True(Results.Entries[0].Same(Witcher, Now.Result));
+            Assert.Equal(6, Now.Level);
+            Assert.Equal(2, Results.Entries.Length);
+        }
+
+        [Fact]
+        public void The_history_starts_with_the_results_of_the_earlier_versions()
+        {
+            Learn(8);
+            var profile = Now.Profile;
+            profile.Results[6] = new HeldResult { Fps = 25, Rpm = 3450, Cpu = 70, Gpu = 64, GpuMhz = 1170, Power = Now.Result.Power }; // 1.5.1 on a real one
+            profile.Save(Games);
+            Control.Stop(Pc, true);
+            File.Delete(Path.Combine(Folder, "historique.txt"));
+            Control = NewControl();
+            Control.Recover(Pc, true);
+            Assert.Equal(new[] { 7, 8 }, Results.Entries.Select(e => e.Level).OrderBy(l => l));
+            Assert.Equal(2, Results.Entries.Select(e => e.Date).Distinct().Count());
+            var slow = Results.Entries.Single(e => e.Level == 7);
+            Control.Reuse(Pc, slow.Date);
+            Run(5);
+            Assert.True(slow.Same(Witcher, Now.Result));
+        }
+
+        [Fact]
         public void The_slowest_settings_kept_by_version_1_5_1_are_dropped()
         {
             Learn(8);

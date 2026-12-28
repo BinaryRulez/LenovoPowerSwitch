@@ -42,6 +42,10 @@ Si la vitesse choisie est impossible dans ce jeu, même au minimum, il cherche l
 
 Le résultat est enregistré pour ce jeu et ce ventilateur. Il revient tout seul quand le jeu est au premier plan. Avec un autre ventilateur, une nouvelle optimisation est plus courte. Pas assez de FPS ? Monte le ventilateur, ou baisse la qualité graphique et optimise de nouveau.
 
+### Historique
+
+À droite de la fenêtre, chaque résultat d'« Optimiser » avec son jeu, sa date, ses FPS et la vitesse du ventilateur. Écris un nom, puis Entrée. « Remettre en marche » reprend ses réglages et son ventilateur dans ce jeu.
+
 ## Sécurités
 
 - La table du ventilateur ne descend jamais sous la courbe d'usine, sauf pour le plafond, qui ne change que ses deux derniers paliers. Le PC accélère donc son ventilateur tout seul quand il chauffe, jusqu'au plafond s'il y en a un.
