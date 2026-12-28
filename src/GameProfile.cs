@@ -128,6 +128,8 @@ namespace LenovoPowerSwitch
 
         /// <summary>The slowest fan level that this game allows, whatever the settings; 0 when none has failed.</summary>
         public int Lowest;
+        /// <summary>Saved by version 1.5.1 or before.</summary>
+        public bool IsOld;
 
         public GameProfile(string game) => Game = game;
 
@@ -196,7 +198,7 @@ namespace LenovoPowerSwitch
         {
             string path = PathOf(folder, game);
             if (!File.Exists(path)) return null;
-            var profile = new GameProfile(game);
+            var profile = new GameProfile(game) { IsOld = true };
             try
             {
                 foreach (string line in File.ReadAllLines(path))
@@ -209,7 +211,7 @@ namespace LenovoPowerSwitch
                         case "version": if (parts[0] != "2") return null; break;
                         case "fps": profile.BaseFps = Number(parts[0]); break;
                         case "gpu": profile.GpuTop = int.Parse(parts[0]); break;
-                        case "lowest": profile.Lowest = Math.Max(0, Math.Min(FanTable.Levels, int.Parse(parts[0]))); break;
+                        case "lowest": profile.IsOld = false; profile.Lowest = Math.Max(0, Math.Min(FanTable.Levels, int.Parse(parts[0]))); break;
                         case "knob":
                             var knob = (Knob)Enum.Parse(typeof(Knob), parts[0]);
                             profile.Start[knob] = int.Parse(parts[1]);

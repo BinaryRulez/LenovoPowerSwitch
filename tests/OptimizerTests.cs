@@ -125,8 +125,7 @@ namespace LenovoPowerSwitch.Tests
             Control = NewControl();
             Assert.Null(Control.Recover(Pc, true));
             Run(5);
-            Assert.Null(Now.Result);
-            Assert.Equal(55, Pc.Limits[PowerLimit.CpuInGame]); // the general settings
+            Assert.Equal(found.Power, Now.Target.Power); // before the game too
             Pc.Game = Witcher;
             Run(3);
             Assert.Equal(found.Fps, Now.Result.Fps, 2);
@@ -135,9 +134,8 @@ namespace LenovoPowerSwitch.Tests
             Pc.Game = null;
             Pc.GameClosed = true;
             Run(3);
-            Assert.Null(Now.Result);
-            Assert.Equal(55, Pc.Limits[PowerLimit.CpuInGame]);
-            Output.WriteLine(watts + " W");
+            Assert.Equal(watts, Pc.Limits[PowerLimit.CpuInGame]);
+            Assert.NotNull(Now.InUse);
         }
 
         [Fact]
@@ -270,9 +268,12 @@ namespace LenovoPowerSwitch.Tests
             target.MaxCelsius = most;
             Control.Start(Pc, target, false);
             Run(1);
-            Assert.False(Now.CoolTried);
-            Assert.Equal(free, Now.FreeFps.Value, 1);
-            double expected = Now.CoolFps.Value;
+            Assert.False(Now.Prices.At(most).Tried);
+            Assert.Equal(free, Now.Prices.Free.Value, 1);
+            double expected = Now.Prices.At(most).Fps.Value;
+            // The lower the temperature, the fewer FPS.
+            var all = Enumerable.Range(60, 36).Select(c => Now.Prices.At(c).Fps ?? 0).ToArray();
+            for (int i = 1; i < all.Length; i++) Assert.True(all[i] >= all[i - 1] - 1, string.Join(" ", all.Select(f => f.ToString("0"))));
 
             // Without a new optimisation, the power is only reduced.
             target.LimitsHeat = true;
@@ -285,7 +286,7 @@ namespace LenovoPowerSwitch.Tests
             int seconds = Learn(level, false, most);
             var result = Now.Result;
             Output.WriteLine($"{most} °C: expected {expected:0.0}, found {result.Fps:0.0}, possible {Possible(level, most):0.0}, {result.Cpu:0} and {result.Gpu:0} °C, {seconds} s");
-            Assert.True(Now.Exact && Now.CoolTried && !Now.HeatRaised);
+            Assert.True(Now.Exact && Now.Prices.At(most).Tried && !Now.HeatRaised);
             Assert.InRange(result.Fps, 0.93 * Possible(level, most), 1.03 * Possible(level, most));
             Assert.InRange(Math.Max(result.Cpu, result.Gpu), 50, most + 0.5);
             Assert.InRange(expected, 0.9 * result.Fps, 1.1 * result.Fps);
@@ -376,6 +377,99 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
+        public void A_result_put_back_in_use_stays_until_the_user_changes_something()
+        {
+            Learn(8, true);
+            var entry = Results.Entries[0];
+            Assert.Equal(entry.Date, Now.InUse.Date);
+            void AssertUsed()
+            {
+                Assert.Equal(entry.Date, Now.InUse?.Date);
+                Assert.Equal(entry.Result.Power, Now.Target.Power);
+                Assert.Equal(entry.Result.GpuMhz, Now.Target.GpuMhz);
+            }
+            // The game closes, the program too.
+            Pc.Game = null;
+            Pc.GameClosed = true;
+            Run(600);
+            AssertUsed();
+            Control.Suspend(Pc, true);
+            Control = NewControl();
+            Control.Recover(Pc, true);
+            Run(100);
+            AssertUsed();
+            // Automatic corrections are not changes.
+            Pc.Game = Witcher;
+            Pc.GameClosed = false;
+            Pc.Room = 40;
+            Run(1200);
+            AssertUsed();
+            Run(10, null, false); // on battery
+            Run(100);
+            AssertUsed();
+            // The same settings asked for again, as a click on "Perso" does.
+            Control.Start(Pc, Now.Target, false);
+            AssertUsed();
+
+            // Second click: only the mark goes away.
+            var limits = Pc.Limits.ToDictionary(p => p.Key, p => p.Value);
+            Control.Unmark();
+            Run(1);
+            Assert.Null(Now.InUse);
+            Assert.Equal(entry.Result.Power, Now.Target.Power);
+            Pc.Game = null;
+            Pc.GameClosed = true;
+            Run(300);
+            Assert.Equal(entry.Result.Power, Now.Target.Power);
+
+            void Changed(Func<Target, Target> change, bool edited)
+            {
+                Control.Reuse(Pc, entry.Date);
+                AssertUsed();
+                Control.Start(Pc, change(Now.Target), edited);
+                Assert.Null(Now.InUse);
+            }
+            Changed(t => { t.FanLevel = 7; return t; }, false);
+            Changed(t => { t.Capped = false; return t; }, false);
+            Changed(t => { t.LimitsHeat = true; return t; }, false);
+            Changed(t => { t.GpuMhz = 1200; return t; }, true);
+            Assert.Equal(1200, Pc.CardLimit);
+            Control.Reuse(Pc, entry.Date);
+            Control.Stop(Pc, true); // another mode
+            Control.Start(Pc, Perso(8, capped: true), false);
+            Assert.Null(Now.InUse);
+
+            Control.Reuse(Pc, entry.Date);
+            Results.Remove(entry.Date);
+            Run(1);
+            Assert.Null(Now.InUse);
+            Assert.Equal(entry.Result.Power, Now.Target.Power);
+        }
+
+        [Fact]
+        public void Another_optimised_game_uses_its_own_result()
+        {
+            Learn(8);
+            var witcher = Results.Entries[0];
+            Control.Stop(Pc, true);
+            Pc.Game = "other.exe";
+            Pc.Quality = 0.6;
+            Learn(8);
+            var other = Results.Entries[0];
+            Assert.Equal("other.exe", Now.InUse.Game);
+            Pc.Game = Witcher;
+            Run(5);
+            Assert.Equal(witcher.Date, Now.InUse.Date);
+            Assert.True(witcher.Same(Witcher, Now.Result));
+            Pc.Game = "unknown.exe"; // no result: nothing changes
+            Run(5);
+            Assert.Equal(witcher.Date, Now.InUse.Date);
+            Pc.Game = other.Game;
+            Run(5);
+            Assert.Equal(other.Date, Now.InUse.Date);
+        }
+
+        [Fact]
         public void Favourites_come_first_and_results_can_be_removed()
         {
             string path = Path.Combine(Folder, "historique.txt");
@@ -441,7 +535,9 @@ namespace LenovoPowerSwitch.Tests
             var profile = Now.Profile;
             profile.Results[new Goal(6, 0)] = new HeldResult { Fps = 25, Rpm = 3450, Cpu = 70, Gpu = 64, GpuMhz = 1170, Power = Now.Result.Power };
             profile.Save(Games);
-            Control.Suspend(Pc, true);
+            string path = Path.Combine(Games, Witcher + ".txt");
+            File.WriteAllLines(path, File.ReadAllLines(path).Where(l => !l.StartsWith("lowest"))); // as it was then
+            Control.Stop(Pc, true);
             Control = NewControl();
             var target = Perso(6, capped: true);
             Control.Start(Pc, target);

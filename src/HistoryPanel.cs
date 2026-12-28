@@ -29,10 +29,11 @@ namespace LenovoPowerSwitch
         private readonly Panel _list;
         private readonly ToolTip _help = new ToolTip { AutoPopDelay = 15000 };
         private readonly List<Card> _cards = new List<Card>();
-        private DateTime? _asked;
+        private DateTime? _used, _asked; // the result in use, and the one that a click has just asked for (null for none)
         private DateTime _askedAt;
 
         public event Action<DateTime> UseRequested;
+        public event Action UnmarkRequested;
         public event Action<Action<History>> Changed;
         public event Action<bool> OnlyRunningChanged;
 
@@ -77,13 +78,11 @@ namespace LenovoPowerSwitch
             if (!entries.Select(e => (e.Date, e.Favourite)).SequenceEqual(_cards.Select(c => (c.Date, c.Favourite)))) Fill(entries, status.FanLadder);
             _empty.Visible = entries.Length == 0;
             _empty.Text = status.History.Length == 0 ? "Rien pour l'instant.\nChaque résultat d'« Optimiser » arrivera ici." : "Rien pour ce jeu. Les autres jeux sont masqués.";
-            if ((DateTime.UtcNow - _askedAt).TotalSeconds > 3) _asked = null;
             var target = status.Target;
+            _used = target?.Learning == true ? null : target?.InUse?.Date;
+            if ((DateTime.UtcNow - _askedAt).TotalSeconds < 3) _used = _asked; // the reading may still be the one from before the click
             for (int i = 0; i < entries.Length; i++)
-            {
-                bool used = _asked.HasValue ? _asked == entries[i].Date : target?.Result != null && !target.Learning && entries[i].Same(target.Game, target.Result);
-                ShowUse(_cards[i].Use, used, status.PluggedIn && target?.Learning != true);
-            }
+                ShowUse(_cards[i].Use, _used == entries[i].Date, status.PluggedIn && target?.Learning != true);
         }
 
         private static void ShowUse(Button button, bool used, bool possible)
@@ -146,7 +145,7 @@ namespace LenovoPowerSwitch
                 AddLabel(card, "CPU " + Math.Round(entry.Result.Cpu) + " °C, GPU " + Math.Round(entry.Result.Gpu) + " °C", _normal, SwitchForm.Muted, new Rectangle(Px(8), Px(56), left, Px(20)), ContentAlignment.TopLeft);
                 if (entry.Goal.Most > 0) AddLabel(card, "max " + entry.Goal.Most + " °C", _normal, Color.White, new Rectangle(width - right - Px(8), Px(56), right, Px(20)), ContentAlignment.TopRight);
                 int small = Px(32), across = width - Px(16) - 2 * (small + Px(6));
-                var use = AddButton(card, "", null, "Reprend ces réglages, ce ventilateur et cette température dans " + game, Px(8), across, _normal);
+                var use = AddButton(card, "", null, "Reprend ces réglages, ce ventilateur et cette température. Reste en marche tant que tu ne changes ni réglage ni mode. Un second clic enlève la marque sans rien changer.", Px(8), across, _normal);
                 bool favourite = entry.Favourite;
                 var star = AddButton(card, "", "Favori", favourite ? "Enlever des favoris" : "Mettre en favori : reste en haut de la liste", use.Right + Px(6), small, _normal);
                 star.Paint += (s, e) => DrawStar(e.Graphics, star.ClientSize, favourite);
@@ -155,10 +154,12 @@ namespace LenovoPowerSwitch
                 ConfirmRemoval(remove, star, use, date);
                 use.Click += (s, e) =>
                 {
-                    _asked = date;
+                    _asked = _used == date ? (DateTime?)null : date;
+                    _used = _asked;
                     _askedAt = DateTime.UtcNow;
-                    foreach (var other in _cards) ShowUse(other.Use, other.Date == date, true);
-                    UseRequested?.Invoke(date);
+                    foreach (var other in _cards) ShowUse(other.Use, other.Date == _used, true);
+                    if (_used == null) UnmarkRequested?.Invoke();
+                    else UseRequested?.Invoke(date);
                 };
                 _list.Controls.Add(card);
                 _cards.Add(new Card { Date = date, Favourite = favourite, Use = use });

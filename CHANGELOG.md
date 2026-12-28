@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.9.1] - 2026-12-28
+
+- « Remettre en marche » : l'optimisation reste active, même jeu fermé, programme relancé ou PC sur batterie un moment. Un second clic enlève la marque sans changer les réglages. Elle se désactive si un réglage ou le mode change, ou si un autre jeu déjà optimisé passe au premier plan.
+- Curseurs : la valeur et les FPS estimés suivent en temps réel pendant le mouvement.
+
 ## [1.9.0] - 2026-12-28
 
 - Historique : la case « Seulement le jeu en cours » masque les optimisations des autres jeux. Sans jeu ouvert, tout s'affiche. Le choix est gardé.
