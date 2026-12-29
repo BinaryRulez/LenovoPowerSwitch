@@ -35,6 +35,7 @@ namespace LenovoPowerSwitch
             _window.OptimiseRequested += start => _monitor.Optimise(start);
             _window.ReuseRequested += date => _monitor.Reuse(date);
             _window.UnmarkRequested += () => _monitor.Unmark();
+            _window.LimitRequested += (on, fps) => _monitor.Limit(on, fps);
             _window.HistoryChanged += change => _monitor.Change(change);
             foreach (var mode in PowerModes.Choices)
             {

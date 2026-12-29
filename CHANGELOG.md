@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.10.0] - 2026-12-29
+
+- Limite de FPS, sous les températures et le ventilateur : un interrupteur et une case pour le nombre, de 20 à 500. Elle vaut pour tous les jeux et tous les modes. C'est le pilote NVIDIA qui l'applique : rien n'est ajouté au jeu.
+- La fenêtre indique si le jeu respecte la limite, ou s'il faut le relancer.
+- « Optimiser » suspend la limite pendant ses mesures, puis la remet.
+
 ## [1.9.1] - 2026-12-28
 
 - « Remettre en marche » : l'optimisation reste active, même jeu fermé, programme relancé ou PC sur batterie un moment. Un second clic enlève la marque sans changer les réglages. Elle se désactive si un réglage ou le mode change, ou si un autre jeu déjà optimisé passe au premier plan.

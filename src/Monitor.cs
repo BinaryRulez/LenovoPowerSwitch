@@ -24,6 +24,7 @@ namespace LenovoPowerSwitch
         public TargetStatus Target;
         /// <summary>The results of "Optimiser", the favourites first, then the latest.</summary>
         public HistoryEntry[] History = new HistoryEntry[0];
+        public LimitStatus Limit;
         /// <summary>The games being played, as far as they are known.</summary>
         public string[] Running = new string[0];
         /// <summary>For the user. Unknown when another program uses the custom mode.</summary>
@@ -46,6 +47,7 @@ namespace LenovoPowerSwitch
         private bool _edited;
         private bool? _optimise; // asked for, false to stop
         private bool _unmark;
+        private (bool On, int Fps)? _limit; // asked for
         private DateTime? _reuse; // asked for: a result of the history
         private readonly Queue<Action<History>> _changes = new Queue<Action<History>>();
         private bool _guarded;
@@ -134,6 +136,13 @@ namespace LenovoPowerSwitch
             _wake.Set();
         }
 
+        /// <summary>The highest FPS for every game, whatever the mode.</summary>
+        public void Limit(bool on, int fps)
+        {
+            lock (_gate) _limit = (on, fps);
+            _wake.Set();
+        }
+
         /// <summary>Changes the history: a name, a favourite, a removal.</summary>
         public void Change(Action<History> change)
         {
@@ -181,6 +190,8 @@ namespace LenovoPowerSwitch
                 meter.Rest();
                 var history = new History(Path.Combine(Installer.Folder, "historique.txt"));
                 var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), history, clock, meter, games, NoteUse, () => DateTime.UtcNow);
+                var limiter = new FpsLimiter(new NvidiaFrameLimit(), Installer.FpsLimit, games.IsOpen, () => DateTime.UtcNow);
+                var opened = DateTime.UtcNow;
                 string lastGame = null;
                 var running = new string[0];
                 var looked = DateTime.MinValue;
@@ -193,6 +204,7 @@ namespace LenovoPowerSwitch
                     bool? optimise;
                     DateTime? reuse;
                     bool unmark;
+                    (bool On, int Fps)? limit;
                     Action<History>[] changes;
                     lock (_gate)
                     {
@@ -203,6 +215,8 @@ namespace LenovoPowerSwitch
                         reuse = _reuse;
                         unmark = _unmark;
                         _unmark = false;
+                        limit = _limit;
+                        _limit = null;
                         changes = _changes.ToArray();
                         _mode = PowerMode.Unknown;
                         _target = null;
@@ -212,6 +226,16 @@ namespace LenovoPowerSwitch
                     }
                     string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué" : target.HasValue || reuse.HasValue ? "Perso non appliqué" : null;
                     foreach (var change in changes) Quietly(() => change(history));
+                    if (!limiter.Status.Available && (DateTime.UtcNow - opened).TotalSeconds > 30)
+                    {
+                        opened = DateTime.UtcNow;
+                        limiter.Open();
+                    }
+                    if (limit.HasValue)
+                    {
+                        try { limiter.Set(limit.Value.On, limit.Value.Fps); }
+                        catch (Exception ex) { Report("Limite de FPS non appliquée", ex.Message); }
+                    }
                     try
                     {
                         if (firmware == null) firmware = new Firmware();
@@ -261,6 +285,18 @@ namespace LenovoPowerSwitch
                             continue;
                         }
                     }
+                    Quietly(() =>
+                    {
+                        limiter.Lift(control.Learning);
+                        var game = control.Game;
+                        if (!control.Active) // nobody else reads the FPS
+                        {
+                            if (limiter.Watches) game = games.Read();
+                            else games.Rest();
+                        }
+                        limiter.Add(game);
+                    });
+                    status.Limit = limiter.Status;
                     status.History = history.Entries;
                     if (status.Target?.Game != null && status.Target.Fps >= 5) lastGame = status.Target.Game;
                     if ((DateTime.UtcNow - looked).TotalSeconds > 4)
@@ -273,6 +309,7 @@ namespace LenovoPowerSwitch
                     _wake.WaitOne(control.Active ? TargetPeriodMs : PeriodMs);
                 }
                 Quietly(() => control.Suspend(firmware, PluggedIn));
+                Quietly(() => limiter.Lift(false));
             }
             firmware?.Dispose();
         }

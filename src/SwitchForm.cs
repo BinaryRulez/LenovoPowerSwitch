@@ -93,6 +93,7 @@ namespace LenovoPowerSwitch
         private readonly List<Control> _readings = new List<Control>();
         private readonly TargetPanel _panel;
         private readonly HistoryPanel _history;
+        private readonly LimitPanel _limit;
         private readonly float _scale;
         private bool _wide;
 
@@ -107,6 +108,8 @@ namespace LenovoPowerSwitch
         public event Action<DateTime> ReuseRequested;
         /// <summary>The result in use must not be marked any more.</summary>
         public event Action UnmarkRequested;
+        /// <summary>The limit of FPS: on or off, and its number.</summary>
+        public event Action<bool, int> LimitRequested;
         /// <summary>A name, a favourite or a removal in the history.</summary>
         public event Action<Action<History>> HistoryChanged;
         /// <summary>The history must only show the game being played, or all of them.</summary>
@@ -130,7 +133,7 @@ namespace LenovoPowerSwitch
             MaximizeBox = MinimizeBox = false;
             ShowInTaskbar = true;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(Px(360), Px(350));
+            ClientSize = new Size(Px(360), Px(424));
 
             int y = Px(12);
             foreach (var mode in PowerModes.Choices)
@@ -146,7 +149,10 @@ namespace LenovoPowerSwitch
             _cpu = AddReading("Processeur", 0, y);
             _gpu = AddReading("Carte graphique", 1, y);
             _fan = AddReading("Ventilateur", 2, y);
-            _message = AddLabel("", 8.5f, new Rectangle(Px(12), y + Px(68), Px(336), Px(34)), Color.FromArgb(255, 190, 110));
+            _limit = new LimitPanel(scale) { Bounds = new Rectangle(Px(12), y + Px(74), Px(336), Px(72)) };
+            _limit.Requested += (on, fps) => LimitRequested?.Invoke(on, fps);
+            Controls.Add(_limit);
+            _message = AddLabel("", 8.5f, new Rectangle(Px(12), y + Px(152), Px(336), Px(34)), Color.FromArgb(255, 190, 110));
 
             for (int i = below; i < Controls.Count; i++) _readings.Add(Controls[i]);
 
@@ -201,6 +207,7 @@ namespace LenovoPowerSwitch
                 button.Enabled = status.Error == null && (!onMains || status.PluggedIn);
                 button.Detail = button.Active && button.Mode == PowerMode.Custom ? Rpm(status.FanLadder[status.Target.Level - 1]) + (status.Target.Most > 0 ? ", " + status.Target.Most + " °C max" : "") + (status.Target.Result != null ? ", réglé pour le jeu" : "") : null;
             }
+            _limit.ShowStatus(status);
             _cpu.Text = Degrees(status.Cpu);
             _gpu.Text = Degrees(status.Gpu);
             _fan.Text = status.Fan.HasValue ? status.Fan.Value.ToString("N0", French) : "—";

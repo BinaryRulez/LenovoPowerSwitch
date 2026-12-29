@@ -337,7 +337,10 @@ namespace LenovoPowerSwitch
             _started = _now();
         }
 
-        private bool Learning => _student != null;
+        public bool Learning => _student != null;
+
+        /// <summary>The last reading of the game in front.</summary>
+        public GameReading Game => _game;
 
         /// <summary>The user does not want it any more, or it cannot go on.</summary>
         public void Stop(IFirmware firmware, bool pluggedIn)
