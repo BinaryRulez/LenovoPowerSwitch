@@ -31,7 +31,8 @@ namespace LenovoPowerSwitch
     }
 
     /// <summary>
-    /// The highest FPS for every game, kept by the NVIDIA driver itself: nothing is added to the games. The driver keeps it
+    /// The highest FPS for every game, kept by the NVIDIA driver itself: nothing is added to the games. A game only
+    /// reads it when it starts (NVIDIA Driver Settings Programming Guide). The driver keeps it
     /// after the end of this program. A small file remembers the number while it is off, and that it is lifted for a while.
     /// Use from one thread only.
     /// </summary>

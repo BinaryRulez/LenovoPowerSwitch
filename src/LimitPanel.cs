@@ -56,7 +56,7 @@ namespace LenovoPowerSwitch
             };
             _note = new Label { Font = _normal, ForeColor = SwitchForm.Muted, UseMnemonic = false, Bounds = new Rectangle(Px(14), Px(45), Px(312), Px(20)) };
             Controls.AddRange(new Control[] { _on, name, _fps, _note });
-            _help.SetToolTip(_note, "Pour tous les jeux, dans tous les modes, par le pilote NVIDIA. Un jeu qui a sa propre limite dans les réglages NVIDIA garde la sienne.");
+            _help.SetToolTip(_note, "Pour tous les jeux, dans tous les modes, par le pilote NVIDIA. Un jeu ne lit la limite qu'à son démarrage. Un jeu qui a sa propre limite dans les réglages NVIDIA garde la sienne.");
             _on.CheckedChanged += (s, e) => { if (!_showing) Ask(); };
             // A click selects the number: the next digits replace it.
             _fps.Enter += (s, e) => BeginInvoke((Action)(() => _fps.Select(0, _fps.Text.Length)));
@@ -97,11 +97,11 @@ namespace LenovoPowerSwitch
             _showing = false;
             bool warning = limit.On && (limit.State == LimitState.Ignored || limit.State == LimitState.StillThere);
             string text = !limit.Available ? "Pilote NVIDIA introuvable."
-                : !limit.On ? "Sans limite."
+                : !limit.On ? _asked == default ? "Sans limite." : "Sans limite. Jeu déjà ouvert ? Relance-le."
                 : limit.State == LimitState.StillThere ? "Relance le jeu : il garde encore la limite."
-                : learning ? "Suspendue pendant « Optimiser »."
+                : learning ? "Suspendue. Jeu déjà limité ? Relance-le."
                 : limit.State == LimitState.Ignored ? "Relance le jeu pour l'appliquer."
-                : limit.State == LimitState.Held ? "OK, le jeu la respecte." : "Pour tous les jeux.";
+                : limit.State == LimitState.Held ? "OK, le jeu la respecte." : "Jeu déjà ouvert ? Relance-le pour l'appliquer.";
             if (_note.Text != text) _note.Text = text;
             _note.ForeColor = warning ? Color.FromArgb(255, 190, 110) : SwitchForm.Muted;
         }
