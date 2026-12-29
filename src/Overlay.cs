@@ -59,7 +59,7 @@ namespace LenovoPowerSwitch
                 _until = DateTime.MinValue;
                 string readings = (target.Fps >= 1 ? Math.Round(target.Fps) + " FPS, " : "") + (status.Fan.HasValue ? SwitchForm.Rpm(status.Fan.Value) : "");
                 if (target.WaitsForGame) Put("Optimiser en pause", "Reviens dans le jeu, sur la même scène.", Math.Round(100 * target.Progress) + " % appris", target.Progress);
-                else Put("Optimiser : " + Math.Round(100 * target.Progress) + " %", status.Limit.State == LimitState.StillThere ? "Relance le jeu : il garde la limite de " + status.Limit.Fps + " FPS." : target.Step, "Encore " + target.MinutesLeft + " min environ. " + readings, target.Progress);
+                else Put("Optimiser : " + Math.Round(100 * target.Progress) + " %", status.Limit.State == LimitState.StillThere ? "Relance le jeu : il garde la limite de " + status.Limit.Old + " FPS." : target.Step, "Encore " + target.MinutesLeft + " min environ. " + readings, target.Progress);
             }
             else if (DateTime.UtcNow >= _until) Hide();
             else Raise();

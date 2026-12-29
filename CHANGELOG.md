@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.11.0] - 2026-12-29
+
+- Limite de FPS : elle agit aussi sur un jeu déjà ouvert, en quelques secondes. Le programme ralentit la carte graphique jusqu'au nombre choisi, et lui rend sa vitesse dès que le jeu en a besoin. Rien n'est ajouté au jeu.
+- Pour les jeux lancés ensuite, la limite du pilote NVIDIA, plus régulière, reste utilisée.
+
 ## [1.10.1] - 2026-12-29
 
 - Limite de FPS : la fenêtre dit tout de suite qu'un jeu déjà ouvert doit être relancé. Il ne lit la limite qu'à son démarrage.

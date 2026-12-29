@@ -189,8 +189,9 @@ namespace LenovoPowerSwitch
                 int? highest = meter.ReadHighestMhz();
                 meter.Rest();
                 var history = new History(Path.Combine(Installer.Folder, "historique.txt"));
-                var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), history, clock, meter, games, NoteUse, () => DateTime.UtcNow);
-                var limiter = new FpsLimiter(new NvidiaFrameLimit(), Installer.FpsLimit, games.IsOpen, () => DateTime.UtcNow);
+                var card = new SharedCard(meter);
+                var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), history, clock, card.ForTarget, games, NoteUse, () => DateTime.UtcNow);
+                var limiter = new FpsLimiter(new NvidiaFrameLimit(), card.ForFps, Installer.FpsLimit, games.IsOpen, () => DateTime.UtcNow);
                 var opened = DateTime.UtcNow;
                 string lastGame = null;
                 var running = new string[0];
@@ -295,6 +296,7 @@ namespace LenovoPowerSwitch
                             else games.Rest();
                         }
                         limiter.Add(game);
+                        if (!control.Active) meter.Rest();
                     });
                     status.Limit = limiter.Status;
                     status.History = history.Entries;
@@ -306,10 +308,10 @@ namespace LenovoPowerSwitch
                     }
                     status.Running = running;
                     Post(() => Updated?.Invoke(status));
-                    _wake.WaitOne(control.Active ? TargetPeriodMs : PeriodMs);
+                    _wake.WaitOne(control.Active || limiter.Follows ? TargetPeriodMs : PeriodMs);
                 }
                 Quietly(() => control.Suspend(firmware, PluggedIn));
-                Quietly(() => limiter.Lift(false));
+                Quietly(limiter.Close);
             }
             firmware?.Dispose();
         }
