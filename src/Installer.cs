@@ -66,7 +66,7 @@ namespace LenovoPowerSwitch
             StopRunningInstance();
             new CpuCap(CapBackup).Restore(); // in case it could not do it itself
             new GpuMeter(CardLimit).Dispose();
-            try { if (File.Exists(FpsLimit)) new FpsLimiter(new NvidiaFrameLimit(), FpsLimit, _ => false, () => DateTime.UtcNow).Remove(); }
+            try { if (File.Exists(FpsLimit)) new FpsLimiter(new NvidiaFrameLimit(), null, FpsLimit, _ => false, () => DateTime.UtcNow).Remove(); }
             catch (InvalidOperationException) { } // no NVIDIA driver any more
             RunSchtasks("/delete /f /tn " + Name);
             Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, false);

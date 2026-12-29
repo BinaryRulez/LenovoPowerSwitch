@@ -16,9 +16,11 @@ namespace LenovoPowerSwitch
         /// <summary>Not seen in a game yet.</summary>
         Unknown,
         Held,
-        /// <summary>The game goes faster: it was started before the limit, or has one of its own in the driver.</summary>
+        /// <summary>The game was started before the limit: the graphics card is slowed down instead.</summary>
+        Governed,
+        /// <summary>The game goes faster, even with the slowest card.</summary>
         Ignored,
-        /// <summary>The limit was lifted for "Optimiser", but the game still seems to follow it.</summary>
+        /// <summary>The limit was lifted or raised, but the game still seems to follow the one it was started with.</summary>
         StillThere,
     }
 
@@ -28,12 +30,16 @@ namespace LenovoPowerSwitch
         public bool Available, On;
         public int Fps;
         public LimitState State;
+        /// <summary>For Governed: the highest frequency of the graphics card.</summary>
+        public int Mhz;
+        /// <summary>For StillThere: the limit that the game keeps.</summary>
+        public int Old;
     }
 
     /// <summary>
     /// The highest FPS for every game, kept by the NVIDIA driver itself: nothing is added to the games. A game only
-    /// reads it when it starts (NVIDIA Driver Settings Programming Guide). The driver keeps it
-    /// after the end of this program. A small file remembers the number while it is off, and that it is lifted for a while.
+    /// reads it when it starts (NVIDIA Driver Settings Programming Guide): FpsGovernor takes care of the others. The driver
+    /// keeps it after the end of this program. A small file remembers the number while it is off, and that it is lifted for a while.
     /// Use from one thread only.
     /// </summary>
     internal sealed class FpsLimiter
@@ -45,17 +51,20 @@ namespace LenovoPowerSwitch
         private readonly Func<DateTime> _now;
         private readonly Func<string, bool> _isOpen;
         private bool _available, _on, _own, _lifted;
-        private int _fps = 60, _above, _close;
+        private readonly FpsGovernor _governor;
+        private int _fps = 60, _close, _old, _closeToOld;
         private LimitState _state;
         private string _game;
         private DateTime _changed;
 
-        public FpsLimiter(IFrameLimit driver, string path, Func<string, bool> isOpen, Func<DateTime> now)
+        /// <param name="card">Null when no game will be watched.</param>
+        public FpsLimiter(IFrameLimit driver, IGpuMeter card, string path, Func<string, bool> isOpen, Func<DateTime> now)
         {
             _driver = driver;
             _path = path;
             _isOpen = isOpen;
             _now = now;
+            _governor = new FpsGovernor(card, now);
             _changed = now();
             Load();
             Open();
@@ -88,12 +97,15 @@ namespace LenovoPowerSwitch
 
         private static int Checked(int fps) => Math.Max(Lowest, Math.Min(Highest, fps));
 
-        public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State = _state };
+        public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State = _state, Mhz = _governor.Mhz, Old = _old };
 
         public void Set(bool on, int fps)
         {
             fps = Checked(fps);
             if (!_lifted && (on || _on)) _driver.Write(on ? fps : 0);
+            if (_state == LimitState.Held) _old = _fps; // the game in front was started with it
+            if (on && fps <= _old) _old = 0; // the card can be slowed down, but not the other way round
+            if (!on) _governor.Release();
             _on = on;
             _own = on;
             _fps = fps;
@@ -112,9 +124,12 @@ namespace LenovoPowerSwitch
                 _lifted = true;
                 Save(); // before: it must survive a crash
                 _driver.Write(0);
+                _governor.Release();
+                _old = _fps;
             }
             else
             {
+                _old = 0;
                 _driver.Write(_fps);
                 _lifted = false;
                 Save();
@@ -131,36 +146,56 @@ namespace LenovoPowerSwitch
         private void Restart()
         {
             _state = LimitState.Unknown;
-            _above = _close = 0;
+            _close = _closeToOld = 0;
             _changed = _now();
         }
 
+        /// <summary>The end of the program: the card is free again.</summary>
+        public void Close()
+        {
+            Lift(false);
+            _governor.Release();
+        }
+
+        /// <summary>A game is in front, with a limit: its FPS are needed every second.</summary>
+        public bool Follows { get; private set; }
+
         /// <summary>The FPS of the game are needed, to know whether it follows the limit.</summary>
-        public bool Watches => _on && _available;
+        public bool Watches => _available && (_on || _old > 0);
 
         /// <summary>To be called after each reading of the game in front.</summary>
         public void Add(GameReading game)
         {
+            Follows = Watches && game.Name != null && game.Fps >= 5;
             if (!Watches) return;
-            if (game.Name == null || game.Fps < 5)
+            if (_on && !_lifted) _governor.Add(game, _fps, _isOpen);
+            if (!Follows)
             {
-                if (_state != LimitState.Unknown && !_isOpen(_game)) Restart();
+                if (_game == null || _isOpen(_game)) return;
+                _game = null;
+                if (!_lifted) _old = 0;
+                Restart();
                 return;
             }
             if (game.Name != _game)
             {
+                if (_game != null && !_lifted) _old = 0;
                 _game = game.Name;
-                _above = _close = 0;
-                if (_state != LimitState.Unknown) Restart();
+                Restart();
             }
+            if (_governor.Mhz > 0 || _governor.Powerless)
+            {
+                _close = _closeToOld = 0;
+                _state = _governor.Powerless ? LimitState.Ignored : LimitState.Governed;
+                return;
+            }
+            if (_state == LimitState.Governed || _state == LimitState.Ignored) _state = LimitState.Unknown;
             if ((_now() - _changed).TotalSeconds < 5) return; // the FPS are an average
-            bool above = game.Fps > _fps * 1.05 + 1, close = Math.Abs(game.Fps - _fps) <= 1.5;
-            _above = above ? _above + 1 : 0;
-            _close = close ? _close + 1 : 0;
-            if (_lifted) _state = _close >= 15 ? LimitState.StillThere : close ? _state : LimitState.Unknown;
-            else if (_above >= 4) _state = LimitState.Ignored;
+            _close = _on && !_lifted && Math.Abs(game.Fps - _fps) <= 1.5 ? _close + 1 : 0;
+            _closeToOld = _old > 0 && Math.Abs(game.Fps - _old) <= 1.5 ? _closeToOld + 1 : 0;
+            if (_closeToOld >= 15) _state = LimitState.StillThere;
             else if (_close >= 4) _state = LimitState.Held;
-            else if (!above && _state == LimitState.Ignored) _state = LimitState.Unknown;
+            else if (_closeToOld == 0 && _state == LimitState.StillThere) _state = LimitState.Unknown;
         }
 
         private void Load()
