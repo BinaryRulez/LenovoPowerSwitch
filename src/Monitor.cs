@@ -189,10 +189,9 @@ namespace LenovoPowerSwitch
                 int? highest = meter.ReadHighestMhz();
                 meter.Rest();
                 var history = new History(Path.Combine(Installer.Folder, "historique.txt"));
-                var card = new SharedCard(meter);
-                var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), history, clock, card.ForTarget, games, NoteUse, () => DateTime.UtcNow);
-                var limiter = new FpsLimiter(new NvidiaFrameLimit(), card.ForFps, Installer.FpsLimit, games.IsOpen, () => DateTime.UtcNow);
-                var opened = DateTime.UtcNow;
+                var control = new TargetControl(_file, Path.Combine(Installer.Folder, "Jeux"), history, clock, meter, games, NoteUse, () => DateTime.UtcNow);
+                Quietly(() => FpsLimiter.LeaveDriver(Installer.FpsLimit, NvidiaFrameLimit.Write));
+                var limiter = new FpsLimiter(new RtssFrameLimit(), Installer.FpsLimit, games.IsOpen, () => DateTime.UtcNow);
                 string lastGame = null;
                 var running = new string[0];
                 var looked = DateTime.MinValue;
@@ -227,11 +226,6 @@ namespace LenovoPowerSwitch
                     }
                     string what = mode != PowerMode.Unknown ? "Mode " + mode.Name() + " non appliqué" : target.HasValue || reuse.HasValue ? "Perso non appliqué" : null;
                     foreach (var change in changes) Quietly(() => change(history));
-                    if (!limiter.Status.Available && (DateTime.UtcNow - opened).TotalSeconds > 30)
-                    {
-                        opened = DateTime.UtcNow;
-                        limiter.Open();
-                    }
                     if (limit.HasValue)
                     {
                         try { limiter.Set(limit.Value.On, limit.Value.Fps); }
@@ -296,7 +290,6 @@ namespace LenovoPowerSwitch
                             else games.Rest();
                         }
                         limiter.Add(game);
-                        if (!control.Active) meter.Rest();
                     });
                     status.Limit = limiter.Status;
                     status.History = history.Entries;
@@ -308,10 +301,10 @@ namespace LenovoPowerSwitch
                     }
                     status.Running = running;
                     Post(() => Updated?.Invoke(status));
-                    _wake.WaitOne(control.Active || limiter.Follows ? TargetPeriodMs : PeriodMs);
+                    _wake.WaitOne(control.Active ? TargetPeriodMs : PeriodMs);
                 }
                 Quietly(() => control.Suspend(firmware, PluggedIn));
-                Quietly(limiter.Close);
+                Quietly(() => limiter.Lift(false));
             }
             firmware?.Dispose();
         }

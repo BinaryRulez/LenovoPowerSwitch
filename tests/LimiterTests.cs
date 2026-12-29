@@ -11,6 +11,8 @@ namespace LenovoPowerSwitch.Tests
         {
             public int Fps;
             public bool Missing;
+            public bool IsRunning { get; set; } = true;
+            public void Run() => IsRunning = true;
             public readonly List<int> Written = new List<int>();
             public int Read() => Missing ? throw new InvalidOperationException("missing") : Fps;
             public void Write(int fps)
@@ -20,29 +22,6 @@ namespace LenovoPowerSwitch.Tests
             }
         }
 
-        /// <summary>A card and a game: the FPS follow the frequency, up to what the processor allows.</summary>
-        private sealed class Card : IGpuMeter
-        {
-            public int Limit;
-            public bool Refuses;
-            public double At2000 = 150, Processor = 1000;
-            public double Mhz => Math.Min(Limit > 0 ? Limit : 2400, 2400);
-            public double Fps => Math.Min(Processor, At2000 * Math.Pow(Mhz / 2000, 0.85));
-            public int? ReadWatts() => null;
-            public int? ReadMhz() => (int)Mhz;
-            public int? ReadHighestMhz() => 3105;
-            public bool LimitMhz(int mhz)
-            {
-                if (Refuses && mhz > 0) return false;
-                Assert.True(mhz == 0 || mhz >= FpsGovernor.LowestMhz);
-                Limit = mhz;
-                return true;
-            }
-            public void Rest() { }
-        }
-
-        private readonly Card _card = new Card();
-        private readonly Random _random = new Random(1);
         private readonly string _path = Path.GetTempFileName();
         private readonly Driver _driver = new Driver();
         private bool _open = true;
@@ -50,7 +29,7 @@ namespace LenovoPowerSwitch.Tests
 
         public void Dispose() => File.Delete(_path);
 
-        private FpsLimiter New() => new FpsLimiter(_driver, _card, _path, game => _open, () => _now);
+        private FpsLimiter New() => new FpsLimiter(_driver, _path, game => _open, () => _now);
 
         private void Play(FpsLimiter limiter, double fps, int seconds, string game = "witcher3.exe")
         {
@@ -86,7 +65,7 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
-        public void Follows_the_NVIDIA_settings_and_does_not_remove_what_it_has_not_set()
+        public void Follows_the_limiter_and_does_not_remove_what_it_has_not_set()
         {
             _driver.Fps = 90;
             var limiter = New();
@@ -126,134 +105,67 @@ namespace LenovoPowerSwitch.Tests
             Assert.Empty(_driver.Written);
         }
 
-        /// <summary>A game started before the limit.</summary>
-        private double[] Run(FpsLimiter limiter, int seconds)
-        {
-            var fps = new double[seconds];
-            for (int i = 0; i < seconds; i++)
-            {
-                fps[i] = _card.Fps;
-                Play(limiter, _card.Fps * (0.99 + 0.02 * _random.NextDouble()), 1, "timberborn.exe");
-            }
-            return fps;
-        }
-
-        [Theory, InlineData(60, 150, 1000), InlineData(60, 400, 1000), InlineData(60, 150, 90), InlineData(30, 100, 70), InlineData(120, 300, 200)]
-        public void Holds_a_game_that_is_already_open(int limit, double at2000, double processor)
-        {
-            _card.At2000 = at2000;
-            _card.Processor = processor;
-            var limiter = New();
-            Run(limiter, 5);
-            limiter.Set(true, limit);
-            Run(limiter, 12);
-            foreach (double fps in Run(limiter, 60)) Assert.InRange(fps, limit * 0.93, limit * 1.05);
-            Assert.Equal(LimitState.Governed, limiter.Status.State);
-            limiter.Set(false, limit);
-            Assert.Equal(0, _card.Limit);
-        }
-
         [Fact]
-        public void Gives_the_speed_back_when_the_game_needs_it()
+        public void Says_whether_the_game_follows()
         {
             var limiter = New();
             limiter.Set(true, 60);
-            Run(limiter, 20);
-            Assert.True(_card.Limit > 0);
-            _card.At2000 = 40; // a heavy scene
-            Run(limiter, 12);
-            Assert.Equal(0, _card.Limit);
-            _card.At2000 = 150;
-            Run(limiter, 12);
-            Assert.InRange(_card.Fps, 55, 63);
-            limiter.Set(true, 90); // both ways, without starting the game again
-            Run(limiter, 12);
-            Assert.InRange(_card.Fps, 84, 95);
+            Play(limiter, 85, 12);
+            Assert.Equal(LimitState.Ignored, limiter.Status.State);
+            Play(limiter, 60.2, 4);
+            Assert.Equal(LimitState.Held, limiter.Status.State);
+            limiter.Set(true, 50);
+            Play(limiter, 44, 12); // cannot reach it: nothing to say
+            Assert.Equal(LimitState.Unknown, limiter.Status.State);
+            Play(limiter, 80, 12);
             limiter.Add(default); // another window in front
-            Assert.True(_card.Limit > 0);
+            Assert.Equal(LimitState.Ignored, limiter.Status.State);
             _open = false;
             limiter.Add(default);
-            Assert.Equal(0, _card.Limit);
-        }
-
-        [Fact]
-        public void Free_while_learning_and_at_the_end()
-        {
-            var limiter = New();
-            limiter.Set(true, 60);
-            Run(limiter, 20);
-            limiter.Lift(true);
-            Run(limiter, 20);
-            Assert.Equal(0, _card.Limit);
-            limiter.Lift(false);
-            Run(limiter, 20);
-            Assert.True(_card.Limit > 0);
-            limiter.Close();
-            Assert.Equal(0, _card.Limit);
-        }
-
-        [Theory, InlineData(true), InlineData(false)]
-        public void Says_when_the_card_is_not_enough(bool refuses)
-        {
-            _card.Refuses = refuses;
-            _card.At2000 = 2000;
-            var limiter = New();
-            limiter.Set(true, 60);
-            Run(limiter, 20);
-            Assert.Equal(LimitState.Ignored, limiter.Status.State);
-            Assert.Equal(refuses ? 0 : FpsGovernor.LowestMhz, _card.Limit);
-        }
-
-        [Fact]
-        public void Leaves_the_card_alone_when_the_driver_holds_the_game()
-        {
-            var limiter = New();
-            limiter.Set(true, 60);
-            Play(limiter, 60.3, 12);
-            Assert.Equal(LimitState.Held, limiter.Status.State);
-            Assert.Equal(0, _card.Limit);
-            limiter.Set(true, 90); // the game keeps the limit it was started with
-            Play(limiter, 60.3, 25);
-            Assert.Equal(LimitState.StillThere, limiter.Status.State);
-            Assert.Equal(60, limiter.Status.Old);
-            limiter.Set(false, 90);
-            Play(limiter, 60.3, 25);
-            Assert.Equal(LimitState.StillThere, limiter.Status.State);
-            Play(limiter, 140, 1);
             Assert.Equal(LimitState.Unknown, limiter.Status.State);
         }
 
         [Fact]
-        public void The_lowest_wish_wins_on_a_shared_card()
+        public void Starts_the_program_with_the_limit_and_says_when_it_is_closed()
         {
-            var shared = new SharedCard(_card);
-            shared.ForTarget.LimitMhz(1500);
-            shared.ForFps.LimitMhz(900);
-            Assert.Equal(900, _card.Limit);
-            shared.ForTarget.LimitMhz(0);
-            Assert.Equal(900, _card.Limit);
-            shared.ForTarget.LimitMhz(600);
-            Assert.Equal(600, _card.Limit);
-            shared.ForFps.LimitMhz(0);
-            Assert.Equal(600, _card.Limit);
-            shared.ForTarget.LimitMhz(0);
-            Assert.Equal(0, _card.Limit);
-        }
-
-        [Fact]
-        public void Says_when_a_game_keeps_the_limit_while_learning()
-        {
+            _driver.IsRunning = false;
             var limiter = New();
+            Play(limiter, 60, 60);
+            Assert.False(_driver.IsRunning); // no limit, no need
             limiter.Set(true, 60);
-            limiter.Lift(true);
-            Play(limiter, 60, 25);
-            Assert.Equal(LimitState.StillThere, limiter.Status.State);
-            Play(limiter, 85, 2);
-            Assert.Equal(LimitState.Unknown, limiter.Status.State);
+            Assert.True(_driver.IsRunning);
+            _driver.IsRunning = false; // closed by the user: not started again and again
+            Play(limiter, 90, 60);
+            Assert.False(_driver.IsRunning);
+            Assert.Equal(LimitState.Closed, limiter.Status.State);
+            limiter = New(); // the next start of Windows
+            Play(limiter, 60, 20);
+            Assert.False(_driver.IsRunning);
+            Play(limiter, 60, 20);
+            Assert.True(_driver.IsRunning);
         }
 
         [Fact]
-        public void Without_the_driver_nothing_is_offered_until_it_comes()
+        public void Takes_the_limit_of_versions_1_10_and_1_11_out_of_the_driver()
+        {
+            var written = new List<int>();
+            File.WriteAllText(_path, "on=1\r\nfps=72\r\nown=1\r\nlifted=0\r\n");
+            _driver.Missing = true; // not installed yet
+            for (int i = 0; i < 2; i++) FpsLimiter.LeaveDriver(_path, written.Add);
+            Assert.Equal(new[] { 0 }, written);
+            Assert.False(New().Status.Available);
+            _driver.Missing = false;
+            Assert.True(New().Status.On);
+            Assert.Equal(72, _driver.Fps);
+            File.WriteAllText(_path, "on=1\r\nfps=72\r\nown=0\r\nlifted=0\r\n"); // the user's own
+            FpsLimiter.LeaveDriver(_path, written.Add);
+            Assert.Single(written);
+            _driver.Fps = 0;
+            Assert.False(New().Status.On);
+        }
+
+        [Fact]
+        public void Without_the_limiter_nothing_is_offered_until_it_comes()
         {
             _driver.Missing = true;
             var limiter = New();
@@ -261,7 +173,7 @@ namespace LenovoPowerSwitch.Tests
             Assert.Throws<InvalidOperationException>(() => limiter.Set(true, 60));
             Assert.False(limiter.Status.On);
             _driver.Missing = false;
-            limiter.Open();
+            limiter.Look();
             Assert.True(limiter.Status.Available);
         }
     }

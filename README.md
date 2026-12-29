@@ -20,7 +20,11 @@ L'icône est grise si le mode est illisible, ou personnalisé par un autre logic
 
 Sous les températures : un interrupteur, et une case pour le nombre d'images par seconde, de 20 à 500. Elle vaut pour tous les jeux, dans tous les modes. Moins de FPS que le PC ne peut en faire : il chauffe moins et fait moins de bruit.
 
-C'est la « Fréquence d'images max » des réglages globaux du pilote NVIDIA : rien n'est ajouté au jeu, et la limite reste même si LenovoPowerSwitch est fermé. Un jeu qui a sa propre limite dans les réglages NVIDIA garde la sienne. Un jeu ne lit cette limite qu'à son démarrage. S'il était déjà ouvert, le programme ralentit la carte graphique jusqu'à ce que le jeu ne dépasse plus le nombre choisi : c'est un peu moins régulier, à quelques FPS près, et demande que LenovoPowerSwitch reste ouvert. Pour monter ou enlever une limite avec laquelle le jeu a été lancé, il faut le relancer : la fenêtre le dit. « Optimiser » suspend la limite, puis la remet : si le jeu a été lancé avec elle, relance-le une fois « Optimiser » démarré.
+C'est [RTSS](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download) (RivaTuner Statistics Server), le limiteur de MSI Afterburner, qui l'applique : elle s'active, change et s'enlève en pleine partie. RTSS doit être installé dans `Program Files`, et rester ouvert ; LenovoPowerSwitch le lance quand tu actives la limite. C'est son profil global qui est réglé : un jeu qui a son propre profil dans RTSS garde sa limite.
+
+RTSS charge un petit module dans les jeux. Certains jeux en ligne avec anti-triche peuvent le bloquer, ou refuser de se connecter : dans ce cas, ferme RTSS.
+
+« Optimiser » suspend la limite pendant ses mesures, puis la remet.
 
 ## Perso
 

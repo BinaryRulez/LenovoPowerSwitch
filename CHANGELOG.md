@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.12.0] - 2026-12-29
+
+- Limite de FPS : c'est maintenant RTSS, le limiteur de MSI Afterburner, qui l'applique. Les FPS sont stables, et la limite s'active, change et s'enlève en pleine partie, sans relancer le jeu. La carte graphique n'est plus ralentie.
+- RTSS doit être installé. S'il manque, la fenêtre mène à sa page officielle. S'il est fermé, LenovoPowerSwitch l'ouvre quand tu actives la limite.
+- La limite réglée dans le pilote NVIDIA par les versions 1.10 et 1.11 est enlevée.
+
 ## [1.11.0] - 2026-12-29
 
 - Limite de FPS : elle agit aussi sur un jeu déjà ouvert, en quelques secondes. Le programme ralentit la carte graphique jusqu'au nombre choisi, et lui rend sa vitesse dès que le jeu en a besoin. Rien n'est ajouté au jeu.
