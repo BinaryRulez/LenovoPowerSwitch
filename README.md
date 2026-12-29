@@ -16,6 +16,12 @@ L'icône est grise si le mode est illisible, ou personnalisé par un autre logic
 - L'icône suit aussi les changements faits avec Fn+Q ou Lenovo Vantage, en 2 secondes environ.
 - Comme dans Lenovo Vantage, le mode Performance n'est proposé que sur secteur.
 
+## Limite de FPS
+
+Sous les températures : un interrupteur, et une case pour le nombre d'images par seconde, de 20 à 500. Elle vaut pour tous les jeux, dans tous les modes. Moins de FPS que le PC ne peut en faire : il chauffe moins et fait moins de bruit.
+
+C'est la « Fréquence d'images max » des réglages globaux du pilote NVIDIA : rien n'est ajouté au jeu, et la limite reste même si LenovoPowerSwitch est fermé. Un jeu qui a sa propre limite dans les réglages NVIDIA garde la sienne. La fenêtre regarde les FPS du jeu et indique s'il faut le relancer. « Optimiser » suspend la limite pendant ses mesures, puis la remet.
+
 ## Perso
 
 Un quatrième mode, avec une seule cible : la vitesse du ventilateur.

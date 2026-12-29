@@ -29,6 +29,9 @@ namespace LenovoPowerSwitch
         /// <summary>Exists while the graphics card has a frequency limit set by the program.</summary>
         public static readonly string CardLimit = Path.Combine(Folder, "graphics-limit.txt");
 
+        /// <summary>The limit of FPS, on or off.</summary>
+        public static readonly string FpsLimit = Path.Combine(Folder, "fps-limit.txt");
+
         /// <summary>Exists while "Perso" is in use, with the mode to put back.</summary>
         public static readonly string InUse = Path.Combine(Folder, "perso-in-use.txt");
 
@@ -63,6 +66,8 @@ namespace LenovoPowerSwitch
             StopRunningInstance();
             new CpuCap(CapBackup).Restore(); // in case it could not do it itself
             new GpuMeter(CardLimit).Dispose();
+            try { if (File.Exists(FpsLimit)) new FpsLimiter(new NvidiaFrameLimit(), FpsLimit, _ => false, () => DateTime.UtcNow).Remove(); }
+            catch (InvalidOperationException) { } // no NVIDIA driver any more
             RunSchtasks("/delete /f /tn " + Name);
             Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, false);
             File.Delete(Shortcut);

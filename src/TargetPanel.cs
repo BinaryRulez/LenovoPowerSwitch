@@ -431,7 +431,7 @@ namespace LenovoPowerSwitch
 
         private string State(TargetStatus target)
         {
-            if (target.WaitsForGame) return "Mets le jeu au premier plan, sur une scène fixe." + (target.Progress > 0 ? "\n" + Math.Round(100 * target.Progress) + " % appris" : "\nEnlève V-Sync et la limite de FPS. Compte 20 min environ.");
+            if (target.WaitsForGame) return "Mets le jeu au premier plan, sur une scène fixe." + (target.Progress > 0 ? "\n" + Math.Round(100 * target.Progress) + " % appris" : "\nEnlève V-Sync et la limite de FPS du jeu. Compte 20 min environ.");
             if (target.Learning)
                 return target.Step + "\n" + Math.Round(100 * target.Progress) + " % appris, encore " + target.MinutesLeft + " min environ";
             if (target.Message != null) return target.Message;
