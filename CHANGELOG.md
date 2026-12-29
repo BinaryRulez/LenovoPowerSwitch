@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.10.1] - 2026-12-29
+
+- Limite de FPS : la fenêtre dit tout de suite qu'un jeu déjà ouvert doit être relancé. Il ne lit la limite qu'à son démarrage.
+
 ## [1.10.0] - 2026-12-29
 
 - Limite de FPS, sous les températures et le ventilateur : un interrupteur et une case pour le nombre, de 20 à 500. Elle vaut pour tous les jeux et tous les modes. C'est le pilote NVIDIA qui l'applique : rien n'est ajouté au jeu.
