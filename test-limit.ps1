@@ -21,7 +21,10 @@ function Read-Fps($seconds) {
     $reading.GetType().GetField('Fps').GetValue($reading)
 }
 $settings = Join-Path $folder 'test-limit.txt'
-$limiter = [Activator]::CreateInstance($assembly.GetType('LenovoPowerSwitch.FpsLimiter'), [object[]]@($limit, $settings, [Func[string, bool]] { $true }, [Func[DateTime]] { [DateTime]::UtcNow }))
+$parts = New-Object 'object[]' 4
+$parts[0] = $limit.PSObject.BaseObject; $parts[1] = [string]$settings
+$parts[2] = [Func[string, bool]] { $true }; $parts[3] = [Func[DateTime]] { [DateTime]::UtcNow }
+$limiter = $assembly.GetType('LenovoPowerSwitch.FpsLimiter').GetConstructors()[0].Invoke($parts)
 $failures = @()
 function Test-Fps($text, $low, $high) {
     $fps = Read-Fps 7
