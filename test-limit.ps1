@@ -32,7 +32,7 @@ try {
     if ($task.IsFaulted) {
         # The mirror of Guru3D does not answer to the machines of GitHub: the same setup is inside the one of Afterburner, on the site of MSI.
         $reason = $task.Exception.GetBaseException()
-        if ($reason -isnot [Net.Sockets.SocketException]) { throw "FAILED to install: $reason" }
+        if ("$reason" -notmatch "SocketException") { throw "FAILED to install: $reason" }
         Write-Host "not checked: the download ($($reason.Message))"
         $temp = Join-Path $env:TEMP 'afterburner'
         curl.exe -sSL --fail -m 200 --create-dirs -o "$temp\a.zip" -w '%{http_code} %{size_download}\n' 'https://download.msi.com/uti_exe/vga/MSIAfterburnerSetup.zip'
