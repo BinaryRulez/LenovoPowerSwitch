@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Game)
 $ErrorActionPreference = 'Stop'
 $assembly = [Reflection.Assembly]::LoadFrom($Exe)
 function New-Internal($name) { [Activator]::CreateInstance($assembly.GetType("LenovoPowerSwitch.$name"), $true) }
-function Invoke-On($object, $method, $arguments = @()) { $object.GetType().GetMethod($method).Invoke($object, [object[]]$arguments) }
+function Invoke-On($object, $method, $arguments = @()) { $object.GetType().GetMethod($method).Invoke($object, [object[]]@($arguments | ForEach-Object { $_.PSObject.BaseObject })) }
 function Show-Rtss {
     Get-Process RTSS*, TestGame -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Name) $($_.Id) '$($_.MainWindowTitle)' $(@($_.Modules | Where-Object ModuleName -like 'RTSS*').ModuleName -join ',')" }
 }
@@ -13,9 +13,18 @@ New-Item -ItemType Directory $folder -Force | Out-Null
 $watch = New-Internal 'GameWatch'
 $limit = New-Internal 'RtssFrameLimit'
 function Read-Fps($seconds) {
-    foreach ($second in 1..$seconds) { Start-Sleep 1; $reading = Invoke-On $watch 'Read' }
+    foreach ($second in 1..$seconds) {
+        Start-Sleep 1
+        $reading = Invoke-On $watch 'Read'
+        [void](Invoke-On $limiter 'Add' @($reading)) # as the program does
+    }
     $reading.GetType().GetField('Fps').GetValue($reading)
 }
+$settings = Join-Path $folder 'test-limit.txt'
+$parts = New-Object 'object[]' 4
+$parts[0] = $limit.PSObject.BaseObject; $parts[1] = [string]$settings
+$parts[2] = [Func[string, bool]] { $true }; $parts[3] = [Func[DateTime]] { [DateTime]::UtcNow }
+$limiter = $assembly.GetType('LenovoPowerSwitch.FpsLimiter').GetConstructors()[0].Invoke($parts)
 $failures = @()
 function Test-Fps($text, $low, $high) {
     $fps = Read-Fps 7
@@ -27,42 +36,47 @@ $process = Start-Process $Game '100 plain' -PassThru
 try {
     Test-Fps 'no limit' 90 110
     $time = [Diagnostics.Stopwatch]::StartNew()
-    $task = Invoke-On $limit 'Install'
-    while (-not $task.IsCompleted -and $time.Elapsed.TotalMinutes -lt 5) { Start-Sleep 1 }
-    if ($task.IsFaulted) {
-        $reason = "$($task.Exception.GetBaseException())"
-        if ($reason -notmatch 'SocketException') { throw "FAILED to install: $reason" }
-        # The mirror of Guru3D often does not answer to the machines of GitHub, whatever the program does.
-        Write-Host '::warning::RTSS could not be downloaded here: its installation and the limit were not checked.'
-        return
+    [void](Invoke-On $limiter 'Set' @($true, 40))
+    while (-not $limiter.Status.Available -and $time.Elapsed.TotalMinutes -lt 5) {
+        Start-Sleep 1
+        $reason = Invoke-On $limiter 'FollowInstall'
+        if ($reason) { throw "FAILED to install: $reason" }
+        if ("$($limiter.Status.State)" -eq 'Waiting') {
+            # The mirror of Guru3D is sometimes down, whatever the program does.
+            Write-Host '::warning::RTSS could not be downloaded here: its installation and the limit were not checked.'
+            return
+        }
     }
-    if (-not $task.IsCompleted) { throw 'the installation does not end' }
-    Write-Host "ok: installed in $([int]$time.Elapsed.TotalSeconds) s; $((Get-ChildItem $folder).Count) files left behind"
-    Write-Host "limit at first: $(Invoke-On $limit 'Read')"
-    Show-Rtss
-    Invoke-On $limit 'Write' @(40)
-    Invoke-On $limit 'Run'
-    Start-Sleep 8
+    if (-not $limiter.Status.Available) { throw 'the installation does not end' }
+    Write-Host "ok: installed in $([int]$time.Elapsed.TotalSeconds) s"
+    [void](Read-Fps 15)
     if (-not $limit.IsRunning) { throw 'RTSS does not run' }
-    Show-Rtss
-    [void](Test-Fps '40 in a game that was already open' 38 42)
-    Invoke-On $limit 'Write' @(25)
-    if ((Invoke-On $limit 'Read') -ne 25) { throw 'not kept' }
+    Test-Fps '40 in a game that was already open, just after the installation' 38 42
+    if ("$($limiter.Status.State)" -ne 'Held') { $failures += "state $($limiter.Status.State)" }
+    [void](Invoke-On $limiter 'Set' @($true, 25))
     Test-Fps 'lowered to 25' 23.5 26.5
-    Invoke-On $limit 'Write' @(60)
+    [void](Invoke-On $limiter 'Set' @($true, 60))
     Test-Fps 'raised to 60' 57 63
-    Invoke-On $limit 'Write' @(0)
+    Get-Process RTSS* | Stop-Process -Force
+    [void](Read-Fps 7)
+    if ("$($limiter.Status.State)" -ne 'Closed') { $failures += "state $($limiter.Status.State) once closed" }
+    [void](Invoke-On $limiter 'Set' @($false, 40))
+    [void](Invoke-On $limiter 'Set' @($true, 40))
+    [void](Read-Fps 15)
+    Test-Fps '40 after RTSS was closed, then the switch turned off and on' 38 42
+    [void](Invoke-On $limiter 'Set' @($false, 40))
     Test-Fps 'taken away' 85 2000
     Stop-Process $process -Force; $process.WaitForExit()
     $process = Start-Process $Game '100 plain' -PassThru
     Test-Fps 'started again, no limit' 90 110
-    Invoke-On $limit 'Write' @(40)
+    [void](Invoke-On $limiter 'Set' @($true, 40))
     Test-Fps '40 in a game started after RTSS' 38 42
 }
 finally {
     if (-not $process.HasExited) { Stop-Process $process -Force }
     $watch.Dispose()
     Get-Process RTSS* -ErrorAction SilentlyContinue | Stop-Process -Force
+    Remove-Item $settings -ErrorAction SilentlyContinue
     if ($created) { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue }
 }
 if ($failures) { throw "FAILED: $($failures -join '; ')" }

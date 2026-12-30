@@ -189,6 +189,26 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
+        public void Sets_the_limit_again_once_its_program_has_started()
+        {
+            _driver.IsRunning = false;
+            var limiter = New();
+            limiter.Set(true, 60); // set too early for a game that is already open
+            _driver.Written.Clear();
+            for (int look = 0; look < 6; look++) limiter.Look();
+            Assert.Equal(new[] { 60, 60, 60 }, _driver.Written);
+
+            _driver.IsRunning = false;
+            limiter.Look();
+            _driver.IsRunning = true; // started by the user
+            limiter.Look();
+            Assert.Equal(4, _driver.Written.Count);
+            limiter.Set(false, 60);
+            limiter.Look();
+            Assert.Equal(0, _driver.Fps);
+        }
+
+        [Fact]
         public void Tries_the_installation_again_by_itself_when_the_site_does_not_answer()
         {
             _driver.Missing = true;
