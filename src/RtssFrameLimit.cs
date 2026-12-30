@@ -19,9 +19,6 @@ namespace LenovoPowerSwitch
     {
         private const int LimiterDisabled = 4;
 
-        /// <summary>The page for an installation by hand.</summary>
-        public const string Site = "https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download";
-
         // Version 7.3.7. The address on the Guru3D mirror and the hash are the ones of the winget package Guru3D.RTSS, of Microsoft.
         private const string Setup = "https://ftp.nluug.nl/pub/games/PC/guru3d/afterburner/%5BGuru3D%5D-RTSSSetup737Build28314.zip",
             SetupExe = "RTSSSetup737.exe", SetupHash = "9B084A8CB3E53EC1A673894D0B66E22B16C9FD8785636B020B2D422F3F2A820E";

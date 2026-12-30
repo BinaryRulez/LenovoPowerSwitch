@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -36,7 +35,7 @@ namespace LenovoPowerSwitch
         private readonly Font _strong, _normal;
         private readonly ToolTip _help = new ToolTip { AutoPopDelay = 15000 };
         private readonly Timer _settle = new Timer { Interval = 1200 }; // a number being typed is applied once it is complete
-        private bool _showing, _failed;
+        private bool _showing;
         private DateTime _asked;
 
         public event Action<bool, int> Requested;
@@ -58,11 +57,6 @@ namespace LenovoPowerSwitch
             _note = new Label { Font = _normal, ForeColor = SwitchForm.Muted, UseMnemonic = false, Bounds = new Rectangle(Px(14), Px(45), Px(312), Px(20)) };
             Controls.AddRange(new Control[] { _on, name, _fps, _note });
             _help.SetToolTip(_note, "Pour tous les jeux, dans tous les modes, même en cours de partie. C'est RTSS, le limiteur de MSI Afterburner, qui l'applique : il doit rester ouvert.");
-            _note.Click += (s, e) =>
-            {
-                // Through Explorer, so that the browser does not start with administrator rights.
-                if (_failed) Process.Start("explorer.exe", RtssFrameLimit.Site)?.Dispose();
-            };
             _on.CheckedChanged += (s, e) => { if (!_showing) Ask(); };
             // A click selects the number: the next digits replace it.
             _fps.Enter += (s, e) => BeginInvoke((Action)(() => _fps.Select(0, _fps.Text.Length)));
@@ -101,18 +95,16 @@ namespace LenovoPowerSwitch
             _on.Checked = limit.On;
             if (_fps.Value != limit.Fps) _fps.Value = limit.Fps;
             _showing = false;
-            _failed = limit.State == LimitState.Failed;
-            _note.Cursor = _failed ? Cursors.Hand : Cursors.Default;
-            bool installing = limit.State == LimitState.Installing, waiting = limit.State == LimitState.Waiting, warning = _failed || limit.On && !installing && limit.State > LimitState.Held;
-            string text = installing ? "Installation de RTSS en cours, une minute environ…"
-                : waiting ? "Le site de RTSS est en panne : je réessaie tout seul."
-                : _failed ? "Échec. Clique ici pour installer RTSS à la main."
-                : !limit.Available ? "La première fois, RTSS s'installe tout seul."
-                : !limit.On ? "Sans limite."
-                : learning ? "Suspendue pendant « Optimiser »."
-                : limit.State == LimitState.Closed ? "RTSS est fermé : éteins puis rallume la limite."
-                : limit.State == LimitState.Ignored ? "RTSS n'agit pas sur ce jeu : relance-le."
-                : limit.State == LimitState.Held ? "OK, le jeu la respecte." : "Pour tous les jeux.";
+            bool warning = limit.On && (limit.State == LimitState.Waiting || limit.State == LimitState.Failed || limit.State == LimitState.Ignored || limit.State == LimitState.Closed);
+            string text = limit.State == LimitState.Installing ? "RTSS : installation en cours…"
+                : limit.State == LimitState.Waiting ? "RTSS pas installé : site en panne, je réessaie."
+                : limit.State == LimitState.Failed ? "RTSS pas installé : échec, je réessaierai."
+                : !limit.Available ? "RTSS pas installé : il s'installera tout seul."
+                : !limit.On ? "RTSS installé. Sans limite."
+                : learning ? "RTSS installé. Suspendu par « Optimiser »."
+                : limit.State == LimitState.Closed ? "RTSS installé, mais fermé : éteins puis rallume."
+                : limit.State == LimitState.Ignored ? "RTSS installé. Relance le jeu pour la limite."
+                : limit.State == LimitState.Held ? "RTSS installé. Le jeu respecte la limite." : "RTSS installé. Limite pour tous les jeux.";
             if (_note.Text != text) _note.Text = text;
             _note.ForeColor = warning ? Color.FromArgb(255, 190, 110) : SwitchForm.Muted;
         }
