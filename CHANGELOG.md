@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.13.0] - 2026-12-31
+
+- La limite de FPS quitte LenovoPowerSwitch : elle est maintenant dans [QuickFPS](https://github.com/BinaryRulez/QuickFPS/releases/latest), avec ton réglage.
+- Les limites laissées par les versions 1.10 à 1.12 (RTSS, pilote NVIDIA) sont enlevées, sauf si QuickFPS a déjà pris le relais. RTSS reste installé.
+- « Optimiser » prévient QuickFPS, qui suspend sa limite pendant les mesures.
+
 ## [1.12.2] - 2026-12-30
 
 - Limite de FPS : juste après l'installation ou l'ouverture de RTSS, elle agit aussi sur un jeu déjà ouvert, sans toucher au nombre.

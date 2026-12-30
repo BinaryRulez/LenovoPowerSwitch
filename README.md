@@ -16,16 +16,6 @@ L'icône est grise si le mode est illisible, ou personnalisé par un autre logic
 - L'icône suit aussi les changements faits avec Fn+Q ou Lenovo Vantage, en 2 secondes environ.
 - Comme dans Lenovo Vantage, le mode Performance n'est proposé que sur secteur.
 
-## Limite de FPS
-
-Sous les températures : un interrupteur, et une case pour le nombre d'images par seconde, de 20 à 500. Elle vaut pour tous les jeux, dans tous les modes. Moins de FPS que le PC ne peut en faire : il chauffe moins et fait moins de bruit.
-
-C'est [RTSS](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download) (RivaTuner Statistics Server), le limiteur de MSI Afterburner, qui l'applique : elle s'active, change et s'enlève en pleine partie. S'il manque, LenovoPowerSwitch le télécharge depuis le miroir de Guru3D, vérifie le fichier et l'installe quand tu actives la limite. RTSS doit rester ouvert ; LenovoPowerSwitch le lance aussi. Il reste installé si tu retires LenovoPowerSwitch. C'est son profil global qui est réglé : un jeu qui a son propre profil dans RTSS garde sa limite.
-
-RTSS charge un petit module dans les jeux. Certains jeux en ligne avec anti-triche peuvent le bloquer, ou refuser de se connecter : dans ce cas, ferme RTSS.
-
-« Optimiser » suspend la limite pendant ses mesures, puis la remet.
-
 ## Perso
 
 Un quatrième mode, avec une seule cible : la vitesse du ventilateur.
@@ -90,7 +80,7 @@ Windows 10 ou 11, sur les PC de jeu Lenovo qui ont l'interface WMI `LENOVO_GAMEZ
 
 ## Fonctionnement
 
-Le mode est lu et changé par `GetSmartFanMode` et `SetSmartFanMode`, l'interface [décrite dans la documentation du noyau Linux](https://docs.kernel.org/wmi/devices/lenovo-wmi-gamezone.html). Windows la réserve aux administrateurs : l'exe est donc installé dans `Program Files` et lancé par une tâche planifiée. Il n'accède à Internet que pour « Rechercher une mise à jour » et l'installer, depuis GitHub, et pour installer RTSS avec la première limite de FPS.
+Le mode est lu et changé par `GetSmartFanMode` et `SetSmartFanMode`, l'interface [décrite dans la documentation du noyau Linux](https://docs.kernel.org/wmi/devices/lenovo-wmi-gamezone.html). Windows la réserve aux administrateurs : l'exe est donc installé dans `Program Files` et lancé par une tâche planifiée. Il n'accède à Internet que pour « Rechercher une mise à jour » et l'installer, depuis GitHub.
 
 ## Compiler
 
