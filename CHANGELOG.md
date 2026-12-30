@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.12.2] - 2026-12-30
+
+- Limite de FPS : juste après l'installation ou l'ouverture de RTSS, elle agit aussi sur un jeu déjà ouvert, sans toucher au nombre.
+
 ## [1.12.1] - 2026-12-30
 
 - Limite de FPS : la ligne sous le bouton dit toujours si RTSS est installé ou non.

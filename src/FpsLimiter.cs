@@ -52,6 +52,7 @@ namespace LenovoPowerSwitch
     internal sealed class FpsLimiter
     {
         public const int Lowest = 20, Highest = 500;
+        private const int Repeats = 3;
 
         private readonly IFrameLimit _limiter;
         private readonly string _path;
@@ -60,7 +61,7 @@ namespace LenovoPowerSwitch
         private readonly DateTime _born;
         private bool _available, _on, _own, _lifted, _applied, _started, _running, _failed, _wanted;
         private Task _install;
-        private int _fps = 60, _above, _close;
+        private int _fps = 60, _above, _close, _repeat;
         private LimitState _state;
         private string _game;
         private DateTime _changed, _looked, _tried;
@@ -122,20 +123,34 @@ namespace LenovoPowerSwitch
                         else _lifted = false;
                     }
                 }
-                _running = _limiter.IsRunning;
+                bool running = _limiter.IsRunning;
+                if (running && !_running) _repeat = Repeats; // it has just been started, here or elsewhere
+                _running = running;
+                if (_running && _repeat > 0)
+                {
+                    _repeat--;
+                    if (_on && !_lifted && _install == null) _limiter.Write(_fps);
+                }
                 if (_install != null)
                 {
                     _install = null;
-                    if (_on) _limiter.Run();
+                    if (_on) Run();
                     _started = _running = true; // until the next look
                     return;
                 }
                 // Afterburner or Windows may be starting it: only after a while, and once. The user may want it closed.
                 if (!_on || _running || _started || (_now() - _born).TotalSeconds < 30) return;
                 _started = true;
-                _limiter.Run();
+                Run();
             }
             catch (InvalidOperationException) { }
+        }
+
+        /// <summary>A limit set while its program starts does nothing in an open game: the next looks set it again.</summary>
+        private void Run()
+        {
+            if (!_limiter.IsRunning) _repeat = Repeats;
+            _limiter.Run();
         }
 
         private static int Checked(int fps) => Math.Max(Lowest, Math.Min(Highest, fps));
@@ -187,7 +202,7 @@ namespace LenovoPowerSwitch
             if (on)
             {
                 _started = true;
-                _limiter.Run();
+                Run();
                 _running = true; // until the next look
                 _looked = _now();
             }
