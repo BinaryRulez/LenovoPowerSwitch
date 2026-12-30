@@ -16,7 +16,7 @@ function Read-Fps($seconds) {
     foreach ($second in 1..$seconds) {
         Start-Sleep 1
         $reading = Invoke-On $watch 'Read'
-        Invoke-On $limiter 'Add' @($reading) # as the program does
+        [void](Invoke-On $limiter 'Add' @($reading)) # as the program does
     }
     $reading.GetType().GetField('Fps').GetValue($reading)
 }
@@ -36,7 +36,7 @@ $process = Start-Process $Game '100 plain' -PassThru
 try {
     Test-Fps 'no limit' 90 110
     $time = [Diagnostics.Stopwatch]::StartNew()
-    Invoke-On $limiter 'Set' @($true, 40)
+    [void](Invoke-On $limiter 'Set' @($true, 40))
     while (-not $limiter.Status.Available -and $time.Elapsed.TotalMinutes -lt 5) {
         Start-Sleep 1
         $reason = Invoke-On $limiter 'FollowInstall'
@@ -53,23 +53,23 @@ try {
     if (-not $limit.IsRunning) { throw 'RTSS does not run' }
     Test-Fps '40 in a game that was already open, just after the installation' 38 42
     if ("$($limiter.Status.State)" -ne 'Held') { $failures += "state $($limiter.Status.State)" }
-    Invoke-On $limiter 'Set' @($true, 25)
+    [void](Invoke-On $limiter 'Set' @($true, 25))
     Test-Fps 'lowered to 25' 23.5 26.5
-    Invoke-On $limiter 'Set' @($true, 60)
+    [void](Invoke-On $limiter 'Set' @($true, 60))
     Test-Fps 'raised to 60' 57 63
     Get-Process RTSS* | Stop-Process -Force
     [void](Read-Fps 7)
     if ("$($limiter.Status.State)" -ne 'Closed') { $failures += "state $($limiter.Status.State) once closed" }
-    Invoke-On $limiter 'Set' @($false, 40)
-    Invoke-On $limiter 'Set' @($true, 40)
+    [void](Invoke-On $limiter 'Set' @($false, 40))
+    [void](Invoke-On $limiter 'Set' @($true, 40))
     [void](Read-Fps 15)
     Test-Fps '40 after RTSS was closed, then the switch turned off and on' 38 42
-    Invoke-On $limiter 'Set' @($false, 40)
+    [void](Invoke-On $limiter 'Set' @($false, 40))
     Test-Fps 'taken away' 85 2000
     Stop-Process $process -Force; $process.WaitForExit()
     $process = Start-Process $Game '100 plain' -PassThru
     Test-Fps 'started again, no limit' 90 110
-    Invoke-On $limiter 'Set' @($true, 40)
+    [void](Invoke-On $limiter 'Set' @($true, 40))
     Test-Fps '40 in a game started after RTSS' 38 42
 }
 finally {
