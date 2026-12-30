@@ -280,6 +280,7 @@ namespace LenovoPowerSwitch
                             continue;
                         }
                     }
+                    Report("RTSS n'a pas pu être installé", limiter.FollowInstall());
                     Quietly(() =>
                     {
                         limiter.Lift(control.Learning);

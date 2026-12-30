@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace LenovoPowerSwitch.Tests
@@ -13,6 +14,8 @@ namespace LenovoPowerSwitch.Tests
             public bool Missing;
             public bool IsRunning { get; set; } = true;
             public void Run() => IsRunning = true;
+            public TaskCompletionSource<bool> Installing;
+            public Task Install() => (Installing = new TaskCompletionSource<bool>()).Task;
             public readonly List<int> Written = new List<int>();
             public int Read() => Missing ? throw new InvalidOperationException("missing") : Fps;
             public void Write(int fps)
@@ -155,8 +158,8 @@ namespace LenovoPowerSwitch.Tests
             Assert.Equal(new[] { 0 }, written);
             Assert.False(New().Status.Available);
             _driver.Missing = false;
-            Assert.True(New().Status.On);
-            Assert.Equal(72, _driver.Fps);
+            Assert.False(New().Status.On); // a click is needed to install it
+            Assert.Equal(72, New().Status.Fps);
             File.WriteAllText(_path, "on=1\r\nfps=72\r\nown=0\r\nlifted=0\r\n"); // the user's own
             FpsLimiter.LeaveDriver(_path, written.Add);
             Assert.Single(written);
@@ -165,16 +168,45 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
-        public void Without_the_limiter_nothing_is_offered_until_it_comes()
+        public void Installs_the_limiter_with_the_first_limit()
+        {
+            _driver.Missing = true;
+            _driver.IsRunning = false;
+            var limiter = New();
+            Assert.False(limiter.Status.Available);
+            limiter.Set(false, 72);
+            Assert.Null(_driver.Installing); // only with a limit
+            limiter.Set(true, 60);
+            limiter.Set(true, 90); // changed meanwhile
+            Assert.Equal(LimitState.Installing, limiter.Status.State);
+            Assert.Null(limiter.FollowInstall());
+            _driver.Missing = false;
+            _driver.Installing.SetResult(true);
+            Assert.Null(limiter.FollowInstall());
+            Assert.True(limiter.Status.Available && limiter.Status.On && _driver.IsRunning);
+            Assert.Equal(90, _driver.Fps);
+            Assert.Equal(LimitState.Unknown, limiter.Status.State);
+        }
+
+        [Fact]
+        public void Says_why_the_installation_has_failed_and_tries_again()
         {
             _driver.Missing = true;
             var limiter = New();
-            Assert.False(limiter.Status.Available);
-            Assert.Throws<InvalidOperationException>(() => limiter.Set(true, 60));
+            limiter.Set(true, 60);
+            _driver.Installing.SetException(new IOException("no network"));
+            Assert.Equal("no network", limiter.FollowInstall());
+            Assert.Null(limiter.FollowInstall());
             Assert.False(limiter.Status.On);
+            Assert.Equal(LimitState.Failed, limiter.Status.State);
+            limiter.Set(true, 60);
+            Assert.Equal(LimitState.Installing, limiter.Status.State);
+            limiter.Set(false, 60); // not wanted any more
             _driver.Missing = false;
-            limiter.Look();
-            Assert.True(limiter.Status.Available);
+            _driver.Installing.SetResult(true);
+            limiter.FollowInstall();
+            Assert.False(limiter.Status.On);
+            Assert.Equal(0, _driver.Fps);
         }
     }
 }

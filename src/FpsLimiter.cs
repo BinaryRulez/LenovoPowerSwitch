@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 
 namespace LenovoPowerSwitch
 {
@@ -12,6 +13,8 @@ namespace LenovoPowerSwitch
         /// <summary>Without its program, the limiter does nothing.</summary>
         bool IsRunning { get; }
         void Run();
+        /// <summary>Downloads and installs it, without any question. It takes a while.</summary>
+        Task Install();
     }
 
     internal enum LimitState
@@ -23,12 +26,17 @@ namespace LenovoPowerSwitch
         Ignored,
         /// <summary>The program of the limiter was closed.</summary>
         Closed,
+        Installing,
+        /// <summary>The installation has failed.</summary>
+        Failed,
     }
 
     /// <summary>What the window shows about the limit.</summary>
     internal struct LimitStatus
     {
-        public bool Available, On;
+        /// <summary>False: the limiter will be installed with the first limit.</summary>
+        public bool Available;
+        public bool On;
         public int Fps;
         public LimitState State;
     }
@@ -46,7 +54,8 @@ namespace LenovoPowerSwitch
         private readonly Func<DateTime> _now;
         private readonly Func<string, bool> _isOpen;
         private readonly DateTime _born;
-        private bool _available, _on, _own, _lifted, _applied, _started, _running;
+        private bool _available, _on, _own, _lifted, _applied, _started, _running, _failed;
+        private Task _install;
         private int _fps = 60, _above, _close;
         private LimitState _state;
         private string _game;
@@ -61,6 +70,9 @@ namespace LenovoPowerSwitch
             _changed = _born = now();
             Load();
             Look();
+            if (_available || !_on) return;
+            _on = _lifted = false; // installing something takes a click
+            Save();
         }
 
         /// <summary>Up to version 1.11, the limit was the one of the NVIDIA driver: it is taken away there.</summary>
@@ -85,7 +97,7 @@ namespace LenovoPowerSwitch
                 {
                     int current = _limiter.Read();
                     _available = true;
-                    if (_on && (_lifted || !_applied)) // killed during "Optimiser", or not installed until now
+                    if (_on && (_lifted || !_applied)) // killed during "Optimiser", or just installed
                     {
                         _limiter.Write(_fps);
                         _lifted = false;
@@ -101,6 +113,13 @@ namespace LenovoPowerSwitch
                     }
                 }
                 _running = _limiter.IsRunning;
+                if (_install != null)
+                {
+                    _install = null;
+                    if (_on) _limiter.Run();
+                    _started = _running = true; // until the next look
+                    return;
+                }
                 // Afterburner or Windows may be starting it: only after a while, and once. The user may want it closed.
                 if (!_on || _running || _started || (_now() - _born).TotalSeconds < 30) return;
                 _started = true;
@@ -111,11 +130,37 @@ namespace LenovoPowerSwitch
 
         private static int Checked(int fps) => Math.Max(Lowest, Math.Min(Highest, fps));
 
-        public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State = _on && _started && !_running ? LimitState.Closed : _state };
+        public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State =
+            _install != null ? LimitState.Installing : _failed ? LimitState.Failed : _on && _started && !_running ? LimitState.Closed : _state };
+
+        /// <summary>Why the installation has just failed; null otherwise. To be called often: it also sees its end.</summary>
+        public string FollowInstall()
+        {
+            if (_install?.IsCompleted != true) return null;
+            Look();
+            if (_available) return null;
+            string reason = _install.Exception?.GetBaseException().Message ?? "RTSS reste introuvable après son installation.";
+            _install = null;
+            _failed = true;
+            _on = false;
+            Save();
+            return reason;
+        }
 
         public void Set(bool on, int fps)
         {
             fps = Checked(fps);
+            _failed = false;
+            if (!_available) Look(); // installed by hand meanwhile
+            if (!_available)
+            {
+                _on = _own = on;
+                _fps = fps;
+                _applied = false; // it will be once the limiter is there
+                Save();
+                if (on && _install == null) _install = _limiter.Install();
+                return;
+            }
             if (!_lifted && (on || _on)) _limiter.Write(on ? fps : 0);
             if (on)
             {

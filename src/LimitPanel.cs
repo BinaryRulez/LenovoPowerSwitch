@@ -36,7 +36,7 @@ namespace LenovoPowerSwitch
         private readonly Font _strong, _normal;
         private readonly ToolTip _help = new ToolTip { AutoPopDelay = 15000 };
         private readonly Timer _settle = new Timer { Interval = 1200 }; // a number being typed is applied once it is complete
-        private bool _showing, _missing;
+        private bool _showing, _failed;
         private DateTime _asked;
 
         public event Action<bool, int> Requested;
@@ -61,7 +61,7 @@ namespace LenovoPowerSwitch
             _note.Click += (s, e) =>
             {
                 // Through Explorer, so that the browser does not start with administrator rights.
-                if (_missing) Process.Start("explorer.exe", "https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download")?.Dispose();
+                if (_failed) Process.Start("explorer.exe", RtssFrameLimit.Site)?.Dispose();
             };
             _on.CheckedChanged += (s, e) => { if (!_showing) Ask(); };
             // A click selects the number: the next digits replace it.
@@ -95,16 +95,18 @@ namespace LenovoPowerSwitch
         {
             var limit = status.Limit;
             bool learning = status.Target?.Learning == true;
-            _on.Enabled = _fps.Enabled = limit.Available && !learning;
+            _on.Enabled = _fps.Enabled = !learning;
             if (_settle.Enabled || (DateTime.UtcNow - _asked).TotalSeconds < 3) return; // the status may still be the one from before a click
             _showing = true;
-            _on.Checked = limit.On && limit.Available;
+            _on.Checked = limit.On;
             if (_fps.Value != limit.Fps) _fps.Value = limit.Fps;
             _showing = false;
-            _missing = !limit.Available;
-            _note.Cursor = _missing ? Cursors.Hand : Cursors.Default;
-            bool warning = _missing || limit.On && limit.State > LimitState.Held;
-            string text = _missing ? "RTSS est nécessaire : clique ici pour l'installer."
+            _failed = limit.State == LimitState.Failed;
+            _note.Cursor = _failed ? Cursors.Hand : Cursors.Default;
+            bool installing = limit.State == LimitState.Installing, warning = _failed || limit.On && !installing && limit.State > LimitState.Held;
+            string text = installing ? "Installation de RTSS en cours, une minute environ…"
+                : _failed ? "Échec. Clique ici pour installer RTSS à la main."
+                : !limit.Available ? "La première fois, RTSS s'installe tout seul."
                 : !limit.On ? "Sans limite."
                 : learning ? "Suspendue pendant « Optimiser »."
                 : limit.State == LimitState.Closed ? "RTSS est fermé : éteins puis rallume la limite."

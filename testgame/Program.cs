@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 /// <summary>
 /// A stand-in for a game: shows real Direct3D 11 images (drawn by the processor) at a known rate.
-/// TestGame.exe RATE [window]
+/// TestGame.exe RATE [window | plain]
 /// </summary>
 internal static unsafe class Program
 {
@@ -37,7 +37,7 @@ internal static unsafe class Program
     private static void Main(string[] args)
     {
         double rate = double.Parse(args[0]);
-        bool isWindow = args.Length > 1 && args[1] == "window";
+        bool isWindow = args.Length > 1 && args[1] == "window", isPlain = args.Length > 1 && args[1] == "plain";
         var screen = Screen.PrimaryScreen.Bounds;
         using (var form = new Form
         {
@@ -63,7 +63,7 @@ internal static unsafe class Program
             for (long frame = 0; !form.IsDisposed && clock.Elapsed.TotalMinutes < 5; frame++)
             {
                 Application.DoEvents();
-                present(chain, 0, 1); // only a test: must not be counted
+                if (!isPlain) present(chain, 0, 1); // only a test: must not be counted
                 present(chain, 0, 0);
                 while (clock.Elapsed.TotalSeconds < frame / rate) Thread.Sleep(1);
             }
