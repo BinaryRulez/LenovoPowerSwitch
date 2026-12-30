@@ -236,9 +236,18 @@ namespace LenovoPowerSwitch.Tests
             _driver.Installing.SetException(new IOException("no network"));
             Assert.Equal("no network", limiter.FollowInstall());
             Assert.Null(limiter.FollowInstall());
-            Assert.False(limiter.Status.On);
+            Assert.True(limiter.Status.On); // still wanted
             Assert.Equal(LimitState.Failed, limiter.Status.State);
-            limiter.Set(true, 60);
+            var first = _driver.Installing;
+            _now = _now.AddMinutes(30);
+            limiter.FollowInstall();
+            Assert.Same(first, _driver.Installing);
+            _now = _now.AddMinutes(31);
+            limiter.FollowInstall();
+            Assert.NotSame(first, _driver.Installing);
+            _driver.Installing.SetException(new IOException("no network"));
+            Assert.Null(limiter.FollowInstall()); // said once
+            limiter.Set(true, 60); // at once with a click
             Assert.Equal(LimitState.Installing, limiter.Status.State);
             limiter.Set(false, 60); // not wanted any more
             _driver.Missing = false;

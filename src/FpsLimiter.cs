@@ -31,7 +31,7 @@ namespace LenovoPowerSwitch
         Installing,
         /// <summary>Its site does not answer: the installation is tried again later.</summary>
         Waiting,
-        /// <summary>The installation has failed.</summary>
+        /// <summary>The installation has failed. It is tried again too, but not as often.</summary>
         Failed,
     }
 
@@ -141,26 +141,26 @@ namespace LenovoPowerSwitch
         private static int Checked(int fps) => Math.Max(Lowest, Math.Min(Highest, fps));
 
         public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State =
-            _install != null ? LimitState.Installing : _wanted && !_available ? LimitState.Waiting : _failed ? LimitState.Failed : _on && _started && !_running ? LimitState.Closed : _state };
+            _install != null ? LimitState.Installing : _available || !_wanted ? _on && _started && !_running ? LimitState.Closed : _state : _failed ? LimitState.Failed : LimitState.Waiting };
 
         /// <summary>Why the installation has just failed; null otherwise. To be called often: it also sees its end.</summary>
         public string FollowInstall()
         {
-            if (_install == null && _wanted && !_available && (_now() - _tried).TotalMinutes >= 5) StartInstall();
+            if (_install == null && _wanted && !_available && (_now() - _tried).TotalMinutes >= (_failed ? 60 : 5)) StartInstall();
             if (_install?.IsCompleted != true) return null;
             Look();
             if (_available) return null;
             if (_wanted && _install.Exception?.GetBaseException() is WebException)
             {
                 _install = null;
+                _failed = false;
                 return null;
             }
             string reason = _install.Exception?.GetBaseException().Message ?? "RTSS reste introuvable après son installation.";
             _install = null;
+            bool told = _failed;
             _failed = true;
-            _on = _wanted = false;
-            Save();
-            return reason;
+            return told || !_wanted ? null : reason;
         }
 
         private void StartInstall()

@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.12.1] - 2026-12-30
+
+- Limite de FPS : la ligne sous le bouton dit toujours si RTSS est installé ou non.
+- Plus aucun lien vers un site. Si l'installation de RTSS échoue, LenovoPowerSwitch garde ta demande et réessaie tout seul.
+
 ## [1.12.0] - 2026-12-30
 
 - Limite de FPS : c'est maintenant RTSS, le limiteur de MSI Afterburner, qui l'applique. Les FPS sont stables, et la limite s'active, change et s'enlève en pleine partie, sans relancer le jeu. La carte graphique n'est plus ralentie.
