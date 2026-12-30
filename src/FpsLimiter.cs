@@ -1,14 +1,22 @@
 using System;
 using System.IO;
+using System.Net;
+using System.Threading.Tasks;
 
 namespace LenovoPowerSwitch
 {
     internal interface IFrameLimit
     {
-        /// <summary>The limit of the graphics driver for every game; 0 for none.</summary>
-        /// <exception cref="InvalidOperationException">There is no NVIDIA driver, or it refuses.</exception>
+        /// <summary>The limit for every game; 0 for none.</summary>
+        /// <exception cref="InvalidOperationException">The limiter is not installed, or refuses.</exception>
         int Read();
         void Write(int fps);
+        /// <summary>Without its program, the limiter does nothing.</summary>
+        bool IsRunning { get; }
+        void Run();
+        /// <summary>Downloads and installs it, without any question. It takes a while.</summary>
+        /// <remarks>Ends with a <see cref="WebException"/> when its site does not answer: worth trying again later.</remarks>
+        Task Install();
     }
 
     internal enum LimitState
@@ -16,100 +24,177 @@ namespace LenovoPowerSwitch
         /// <summary>Not seen in a game yet.</summary>
         Unknown,
         Held,
-        /// <summary>The game was started before the limit: the graphics card is slowed down instead.</summary>
-        Governed,
-        /// <summary>The game goes faster, even with the slowest card.</summary>
+        /// <summary>The game goes faster: the limiter does not act on it.</summary>
         Ignored,
-        /// <summary>The limit was lifted or raised, but the game still seems to follow the one it was started with.</summary>
-        StillThere,
+        /// <summary>The program of the limiter was closed.</summary>
+        Closed,
+        Installing,
+        /// <summary>Its site does not answer: the installation is tried again later.</summary>
+        Waiting,
+        /// <summary>The installation has failed.</summary>
+        Failed,
     }
 
     /// <summary>What the window shows about the limit.</summary>
     internal struct LimitStatus
     {
-        public bool Available, On;
+        /// <summary>False: the limiter will be installed with the first limit.</summary>
+        public bool Available;
+        public bool On;
         public int Fps;
         public LimitState State;
-        /// <summary>For Governed: the highest frequency of the graphics card.</summary>
-        public int Mhz;
-        /// <summary>For StillThere: the limit that the game keeps.</summary>
-        public int Old;
     }
 
     /// <summary>
-    /// The highest FPS for every game, kept by the NVIDIA driver itself: nothing is added to the games. A game only
-    /// reads it when it starts (NVIDIA Driver Settings Programming Guide): FpsGovernor takes care of the others. The driver
-    /// keeps it after the end of this program. A small file remembers the number while it is off, and that it is lifted for a while.
+    /// The highest FPS for every game. A small file remembers the number while it is off, and that it is lifted for a while.
     /// Use from one thread only.
     /// </summary>
     internal sealed class FpsLimiter
     {
         public const int Lowest = 20, Highest = 500;
 
-        private readonly IFrameLimit _driver;
+        private readonly IFrameLimit _limiter;
         private readonly string _path;
         private readonly Func<DateTime> _now;
         private readonly Func<string, bool> _isOpen;
-        private bool _available, _on, _own, _lifted;
-        private readonly FpsGovernor _governor;
-        private int _fps = 60, _close, _old, _closeToOld;
+        private readonly DateTime _born;
+        private bool _available, _on, _own, _lifted, _applied, _started, _running, _failed, _wanted;
+        private Task _install;
+        private int _fps = 60, _above, _close;
         private LimitState _state;
         private string _game;
-        private DateTime _changed;
+        private DateTime _changed, _looked, _tried;
 
-        /// <param name="card">Null when no game will be watched.</param>
-        public FpsLimiter(IFrameLimit driver, IGpuMeter card, string path, Func<string, bool> isOpen, Func<DateTime> now)
+        public FpsLimiter(IFrameLimit limiter, string path, Func<string, bool> isOpen, Func<DateTime> now)
         {
-            _driver = driver;
+            _limiter = limiter;
             _path = path;
             _isOpen = isOpen;
             _now = now;
-            _governor = new FpsGovernor(card, now);
-            _changed = now();
+            _changed = _born = now();
             Load();
-            Open();
+            Look();
+            if (_available || !_on) return;
+            if (_wanted) // clicked before, but its site did not answer yet
+            {
+                StartInstall();
+                return;
+            }
+            _on = _lifted = false; // installing something takes a click
+            Save();
         }
 
-        /// <summary>To be called again while the driver is not available: it may not be ready when Windows starts.</summary>
-        public void Open()
+        /// <summary>Up to version 1.11, the limit was the one of the NVIDIA driver: it is taken away there.</summary>
+        /// <param name="write">Changes the limit of the driver.</param>
+        public static void LeaveDriver(string path, Action<int> write)
         {
-            if (_available) return;
+            if (!File.Exists(path)) return;
+            string text = File.ReadAllText(path);
+            if (text.Contains("rtss=")) return;
+            if (!text.Contains("own=1")) text = text.Replace("on=1", "on=0"); // chosen in the NVIDIA settings: it stays there
+            else if (text.Contains("on=1")) write(0);
+            File.WriteAllText(path, text + "rtss=0\r\n");
+        }
+
+        /// <summary>To be called from time to time: the limiter may be installed, or its program closed, at any time.</summary>
+        public void Look()
+        {
+            _looked = _now();
             try
             {
-                int current = _driver.Read();
-                _available = true;
-                if (_on && _lifted) // the program was killed during "Optimiser"
+                if (!_available)
                 {
-                    _driver.Write(_fps);
-                    _lifted = false;
-                    Save();
+                    int current = _limiter.Read();
+                    _available = true;
+                    _wanted = false;
+                    if (_on && (_lifted || !_applied)) // killed during "Optimiser", or just installed
+                    {
+                        _limiter.Write(_fps);
+                        _lifted = false;
+                        _applied = true;
+                        Save();
+                    }
+                    else if (current != (_on ? _fps : 0)) // changed meanwhile in the limiter itself
+                    {
+                        _on = current > 0;
+                        _own = false;
+                        if (_on) _fps = Checked(current);
+                        else _lifted = false;
+                    }
                 }
-                else if (current != (_on ? _fps : 0)) // changed meanwhile in the NVIDIA settings
+                _running = _limiter.IsRunning;
+                if (_install != null)
                 {
-                    _on = current > 0;
-                    _own = false;
-                    if (_on) _fps = Checked(current);
-                    else _lifted = false;
+                    _install = null;
+                    if (_on) _limiter.Run();
+                    _started = _running = true; // until the next look
+                    return;
                 }
+                // Afterburner or Windows may be starting it: only after a while, and once. The user may want it closed.
+                if (!_on || _running || _started || (_now() - _born).TotalSeconds < 30) return;
+                _started = true;
+                _limiter.Run();
             }
             catch (InvalidOperationException) { }
         }
 
         private static int Checked(int fps) => Math.Max(Lowest, Math.Min(Highest, fps));
 
-        public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State = _state, Mhz = _governor.Mhz, Old = _old };
+        public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State =
+            _install != null ? LimitState.Installing : _wanted && !_available ? LimitState.Waiting : _failed ? LimitState.Failed : _on && _started && !_running ? LimitState.Closed : _state };
+
+        /// <summary>Why the installation has just failed; null otherwise. To be called often: it also sees its end.</summary>
+        public string FollowInstall()
+        {
+            if (_install == null && _wanted && !_available && (_now() - _tried).TotalMinutes >= 5) StartInstall();
+            if (_install?.IsCompleted != true) return null;
+            Look();
+            if (_available) return null;
+            if (_wanted && _install.Exception?.GetBaseException() is WebException)
+            {
+                _install = null;
+                return null;
+            }
+            string reason = _install.Exception?.GetBaseException().Message ?? "RTSS reste introuvable après son installation.";
+            _install = null;
+            _failed = true;
+            _on = _wanted = false;
+            Save();
+            return reason;
+        }
+
+        private void StartInstall()
+        {
+            _tried = _now();
+            _install = _limiter.Install();
+        }
 
         public void Set(bool on, int fps)
         {
             fps = Checked(fps);
-            if (!_lifted && (on || _on)) _driver.Write(on ? fps : 0);
-            if (_state == LimitState.Held) _old = _fps; // the game in front was started with it
-            if (on && fps <= _old) _old = 0; // the card can be slowed down, but not the other way round
-            if (!on) _governor.Release();
-            _on = on;
-            _own = on;
+            _failed = false;
+            if (!_available) Look(); // installed by hand meanwhile
+            if (!_available)
+            {
+                _on = _own = _wanted = on;
+                _fps = fps;
+                _applied = false; // it will be once the limiter is there
+                Save();
+                if (on && _install == null) StartInstall();
+                return;
+            }
+            if (!_lifted && (on || _on)) _limiter.Write(on ? fps : 0);
+            if (on)
+            {
+                _started = true;
+                _limiter.Run();
+                _running = true; // until the next look
+                _looked = _now();
+            }
+            _on = _own = on;
             _fps = fps;
             _lifted &= on;
+            _applied = true;
             Restart();
             Save();
         }
@@ -117,85 +202,61 @@ namespace LenovoPowerSwitch
         /// <summary>"Optimiser" looks for the most FPS: a limit would hide the effect of each setting.</summary>
         public void Lift(bool lift)
         {
-            lift &= _on;
+            lift &= _on && _available;
             if (lift == _lifted) return;
             if (lift)
             {
                 _lifted = true;
                 Save(); // before: it must survive a crash
-                _driver.Write(0);
-                _governor.Release();
-                _old = _fps;
+                _limiter.Write(0);
             }
             else
             {
-                _old = 0;
-                _driver.Write(_fps);
+                _limiter.Write(_fps);
                 _lifted = false;
                 Save();
             }
             Restart();
         }
 
-        /// <summary>For the end of the program: takes away what it has set.</summary>
+        /// <summary>When the program is uninstalled: takes away what it has set.</summary>
         public void Remove()
         {
-            if (_on && _own) Set(false, _fps);
+            if (_on && _own && _available) Set(false, _fps);
         }
 
         private void Restart()
         {
             _state = LimitState.Unknown;
-            _close = _closeToOld = 0;
+            _above = _close = 0;
             _changed = _now();
         }
 
-        /// <summary>The end of the program: the card is free again.</summary>
-        public void Close()
-        {
-            Lift(false);
-            _governor.Release();
-        }
-
-        /// <summary>A game is in front, with a limit: its FPS are needed every second.</summary>
-        public bool Follows { get; private set; }
-
         /// <summary>The FPS of the game are needed, to know whether it follows the limit.</summary>
-        public bool Watches => _available && (_on || _old > 0);
+        public bool Watches => _available && _on && !_lifted;
 
         /// <summary>To be called after each reading of the game in front.</summary>
         public void Add(GameReading game)
         {
-            Follows = Watches && game.Name != null && game.Fps >= 5;
+            if ((_now() - _looked).TotalSeconds >= 5) Look();
             if (!Watches) return;
-            if (_on && !_lifted) _governor.Add(game, _fps, _isOpen);
-            if (!Follows)
+            if (game.Name == null || game.Fps < 5)
             {
-                if (_game == null || _isOpen(_game)) return;
-                _game = null;
-                if (!_lifted) _old = 0;
-                Restart();
+                if (_state != LimitState.Unknown && !_isOpen(_game)) Restart();
                 return;
             }
             if (game.Name != _game)
             {
-                if (_game != null && !_lifted) _old = 0;
                 _game = game.Name;
                 Restart();
             }
-            if (_governor.Mhz > 0 || _governor.Powerless)
-            {
-                _close = _closeToOld = 0;
-                _state = _governor.Powerless ? LimitState.Ignored : LimitState.Governed;
-                return;
-            }
-            if (_state == LimitState.Governed || _state == LimitState.Ignored) _state = LimitState.Unknown;
             if ((_now() - _changed).TotalSeconds < 5) return; // the FPS are an average
-            _close = _on && !_lifted && Math.Abs(game.Fps - _fps) <= 1.5 ? _close + 1 : 0;
-            _closeToOld = _old > 0 && Math.Abs(game.Fps - _old) <= 1.5 ? _closeToOld + 1 : 0;
-            if (_closeToOld >= 15) _state = LimitState.StillThere;
+            bool above = game.Fps > _fps * 1.05 + 1;
+            _above = above ? _above + 1 : 0;
+            _close = Math.Abs(game.Fps - _fps) <= 1.5 ? _close + 1 : 0;
+            if (_above >= 4) _state = LimitState.Ignored;
             else if (_close >= 4) _state = LimitState.Held;
-            else if (_closeToOld == 0 && _state == LimitState.StillThere) _state = LimitState.Unknown;
+            else if (!above && _state == LimitState.Ignored) _state = LimitState.Unknown;
         }
 
         private void Load()
@@ -210,11 +271,13 @@ namespace LenovoPowerSwitch
                     if (parts[0] == "fps") _fps = Checked(value);
                     if (parts[0] == "own") _own = value == 1;
                     if (parts[0] == "lifted") _lifted = value == 1;
+                    if (parts[0] == "install") _wanted = value == 1;
+                    if (parts[0] == "rtss") _applied = value == 1;
                 }
             }
             catch (IOException) { } // never used
         }
 
-        private void Save() => File.WriteAllText(_path, "on=" + (_on ? 1 : 0) + "\r\nfps=" + _fps + "\r\nown=" + (_own ? 1 : 0) + "\r\nlifted=" + (_lifted ? 1 : 0) + "\r\n");
+        private void Save() => File.WriteAllText(_path, "on=" + (_on ? 1 : 0) + "\r\nfps=" + _fps + "\r\nown=" + (_own ? 1 : 0) + "\r\nlifted=" + (_lifted ? 1 : 0) + "\r\ninstall=" + (_wanted ? 1 : 0) + "\r\nrtss=" + (_applied ? 1 : 0) + "\r\n");
     }
 }

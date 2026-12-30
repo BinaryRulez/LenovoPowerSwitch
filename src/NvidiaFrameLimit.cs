@@ -4,32 +4,19 @@ using System.Runtime.InteropServices;
 namespace LenovoPowerSwitch
 {
     /// <summary>
+    /// Only to take away the limit set by versions 1.10 and 1.11: a game reads it when it starts, too late to change it.
     /// "Max Frame Rate" of the global settings of the NVIDIA driver, the one of the NVIDIA Control Panel, through NVAPI.
     /// Identifiers and structure: https://github.com/NVIDIA/nvapi.
     /// </summary>
-    internal sealed class NvidiaFrameLimit : IFrameLimit
+    internal static class NvidiaFrameLimit
     {
         private const uint FrameLimit = 0x10835002;
-        private const int SettingNotFound = -160;
 
         // NVDRS_SETTING_V1: version, name (2048 characters), id, type, location, two flags, then the predefined value and the
         // current one, each as large as its largest kind (4 + 4096 bytes).
         private const int IdAt = 4 + 4096, TypeAt = IdAt + 4, ValueAt = IdAt + 20 + 4100, Size = ValueAt + 4100;
 
-        public int Read()
-        {
-            int fps = 0;
-            WithProfile((session, profile, setting) =>
-            {
-                int answer = Get<GetSetting>(0x73bf8338)(session, profile, FrameLimit, setting);
-                if (answer == SettingNotFound) return;
-                Check(answer);
-                fps = Marshal.ReadInt32(setting, ValueAt);
-            });
-            return fps;
-        }
-
-        public void Write(int fps) => WithProfile((session, profile, setting) =>
+        public static void Write(int fps) => WithProfile((session, profile, setting) =>
         {
             Marshal.WriteInt32(setting, IdAt, unchecked((int)FrameLimit));
             Marshal.WriteInt32(setting, TypeAt, 0); // a 32-bit number
@@ -86,7 +73,6 @@ namespace LenovoPowerSwitch
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int WithSession(IntPtr session);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int GetProfile(IntPtr session, out IntPtr profile);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int SetSetting(IntPtr session, IntPtr profile, IntPtr setting);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int GetSetting(IntPtr session, IntPtr profile, uint id, IntPtr setting);
 
         [DllImport("nvapi64.dll", CallingConvention = CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern IntPtr nvapi_QueryInterface(uint id);
