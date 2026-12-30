@@ -28,7 +28,14 @@ try {
     Test-Fps 'no limit' 90 110
     $time = [Diagnostics.Stopwatch]::StartNew()
     $task = Invoke-On $limit 'Install'
-    if (-not $task.Wait(300000)) { throw 'the installation does not end' }
+    while (-not $task.IsCompleted -and $time.Elapsed.TotalMinutes -lt 5) { Start-Sleep 1 }
+    if ($task.IsFaulted) {
+        foreach ($address in 'https://ftp.nluug.nl/', 'https://ftp.nluug.nl/pub/games/PC/guru3d/afterburner/', 'http://ftp.nluug.nl/', 'https://www.guru3d.com/') {
+            Write-Host "$address -> $(curl.exe -s -o NUL -m 15 -w '%{http_code} %{errormsg}' $address)"
+        }
+        throw "FAILED to install after $([int]$time.Elapsed.TotalSeconds) s: $($task.Exception.GetBaseException())"
+    }
+    if (-not $task.IsCompleted) { throw 'the installation does not end' }
     Write-Host "ok: installed in $([int]$time.Elapsed.TotalSeconds) s; $((Get-ChildItem $folder).Count) files left behind"
     Write-Host "limit at first: $(Invoke-On $limit 'Read')"
     Show-Rtss
