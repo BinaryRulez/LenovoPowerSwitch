@@ -103,8 +103,9 @@ namespace LenovoPowerSwitch
             _showing = false;
             _failed = limit.State == LimitState.Failed;
             _note.Cursor = _failed ? Cursors.Hand : Cursors.Default;
-            bool installing = limit.State == LimitState.Installing, warning = _failed || limit.On && !installing && limit.State > LimitState.Held;
+            bool installing = limit.State == LimitState.Installing, waiting = limit.State == LimitState.Waiting, warning = _failed || limit.On && !installing && limit.State > LimitState.Held;
             string text = installing ? "Installation de RTSS en cours, une minute environ…"
+                : waiting ? "Le site de RTSS est en panne : je réessaie tout seul."
                 : _failed ? "Échec. Clique ici pour installer RTSS à la main."
                 : !limit.Available ? "La première fois, RTSS s'installe tout seul."
                 : !limit.On ? "Sans limite."

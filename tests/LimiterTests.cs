@@ -189,6 +189,45 @@ namespace LenovoPowerSwitch.Tests
         }
 
         [Fact]
+        public void Tries_the_installation_again_by_itself_when_the_site_does_not_answer()
+        {
+            _driver.Missing = true;
+            var limiter = New();
+            limiter.Set(true, 60);
+            _driver.Installing.SetException(new System.Net.WebException("no answer"));
+            Assert.Null(limiter.FollowInstall());
+            Assert.True(limiter.Status.On);
+            Assert.Equal(LimitState.Waiting, limiter.Status.State);
+            var first = _driver.Installing;
+            Assert.Null(limiter.FollowInstall());
+            Assert.Same(first, _driver.Installing); // not at once
+            _now = _now.AddMinutes(6);
+            Assert.Null(limiter.FollowInstall());
+            Assert.NotSame(first, _driver.Installing);
+            Assert.Equal(LimitState.Installing, limiter.Status.State);
+
+            var second = _driver.Installing;
+            limiter = New(); // the PC restarts
+            Assert.NotSame(second, _driver.Installing);
+            _driver.Missing = false;
+            _driver.Installing.SetResult(true);
+            Assert.Null(limiter.FollowInstall());
+            Assert.True(limiter.Status.On);
+            Assert.Equal(60, _driver.Fps);
+
+            _driver.Missing = true;
+            limiter = New();
+            limiter.Set(true, 60);
+            _driver.Installing.SetException(new System.Net.WebException("no answer"));
+            limiter.FollowInstall();
+            limiter.Set(false, 60);
+            second = _driver.Installing;
+            _now = _now.AddMinutes(6);
+            limiter.FollowInstall();
+            Assert.Same(second, _driver.Installing); // not wanted any more
+        }
+
+        [Fact]
         public void Says_why_the_installation_has_failed_and_tries_again()
         {
             _driver.Missing = true;

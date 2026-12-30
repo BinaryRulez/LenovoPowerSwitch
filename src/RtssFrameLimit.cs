@@ -70,7 +70,14 @@ namespace LenovoPowerSwitch
             try
             {
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                using (var client = new WebClient()) client.DownloadFile(Setup, zip);
+                try
+                {
+                    using (var client = new WebClient()) client.DownloadFile(Setup, zip);
+                }
+                catch (WebException ex) when (ex.Response is HttpWebResponse answer && (int)answer.StatusCode < 500)
+                {
+                    throw new InvalidOperationException("Son fichier n'est plus à l'adresse prévue."); // trying again would not help
+                }
                 if (!string.Equals(Updater.Hash(zip), SetupHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Le fichier téléchargé n'est pas celui attendu.");
                 using (var archive = ZipFile.OpenRead(zip))
                     (archive.GetEntry(SetupExe) ?? throw new InvalidDataException("L'installateur est introuvable.")).ExtractToFile(exe);

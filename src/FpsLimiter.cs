@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace LenovoPowerSwitch
@@ -14,6 +15,7 @@ namespace LenovoPowerSwitch
         bool IsRunning { get; }
         void Run();
         /// <summary>Downloads and installs it, without any question. It takes a while.</summary>
+        /// <remarks>Ends with a <see cref="WebException"/> when its site does not answer: worth trying again later.</remarks>
         Task Install();
     }
 
@@ -27,6 +29,8 @@ namespace LenovoPowerSwitch
         /// <summary>The program of the limiter was closed.</summary>
         Closed,
         Installing,
+        /// <summary>Its site does not answer: the installation is tried again later.</summary>
+        Waiting,
         /// <summary>The installation has failed.</summary>
         Failed,
     }
@@ -54,12 +58,12 @@ namespace LenovoPowerSwitch
         private readonly Func<DateTime> _now;
         private readonly Func<string, bool> _isOpen;
         private readonly DateTime _born;
-        private bool _available, _on, _own, _lifted, _applied, _started, _running, _failed;
+        private bool _available, _on, _own, _lifted, _applied, _started, _running, _failed, _wanted;
         private Task _install;
         private int _fps = 60, _above, _close;
         private LimitState _state;
         private string _game;
-        private DateTime _changed, _looked;
+        private DateTime _changed, _looked, _tried;
 
         public FpsLimiter(IFrameLimit limiter, string path, Func<string, bool> isOpen, Func<DateTime> now)
         {
@@ -71,6 +75,11 @@ namespace LenovoPowerSwitch
             Load();
             Look();
             if (_available || !_on) return;
+            if (_wanted) // clicked before, but its site did not answer yet
+            {
+                StartInstall();
+                return;
+            }
             _on = _lifted = false; // installing something takes a click
             Save();
         }
@@ -97,6 +106,7 @@ namespace LenovoPowerSwitch
                 {
                     int current = _limiter.Read();
                     _available = true;
+                    _wanted = false;
                     if (_on && (_lifted || !_applied)) // killed during "Optimiser", or just installed
                     {
                         _limiter.Write(_fps);
@@ -131,20 +141,32 @@ namespace LenovoPowerSwitch
         private static int Checked(int fps) => Math.Max(Lowest, Math.Min(Highest, fps));
 
         public LimitStatus Status => new LimitStatus { Available = _available, On = _on, Fps = _fps, State =
-            _install != null ? LimitState.Installing : _failed ? LimitState.Failed : _on && _started && !_running ? LimitState.Closed : _state };
+            _install != null ? LimitState.Installing : _wanted && !_available ? LimitState.Waiting : _failed ? LimitState.Failed : _on && _started && !_running ? LimitState.Closed : _state };
 
         /// <summary>Why the installation has just failed; null otherwise. To be called often: it also sees its end.</summary>
         public string FollowInstall()
         {
+            if (_install == null && _wanted && !_available && (_now() - _tried).TotalMinutes >= 5) StartInstall();
             if (_install?.IsCompleted != true) return null;
             Look();
             if (_available) return null;
+            if (_wanted && _install.Exception?.GetBaseException() is WebException)
+            {
+                _install = null;
+                return null;
+            }
             string reason = _install.Exception?.GetBaseException().Message ?? "RTSS reste introuvable après son installation.";
             _install = null;
             _failed = true;
-            _on = false;
+            _on = _wanted = false;
             Save();
             return reason;
+        }
+
+        private void StartInstall()
+        {
+            _tried = _now();
+            _install = _limiter.Install();
         }
 
         public void Set(bool on, int fps)
@@ -154,11 +176,11 @@ namespace LenovoPowerSwitch
             if (!_available) Look(); // installed by hand meanwhile
             if (!_available)
             {
-                _on = _own = on;
+                _on = _own = _wanted = on;
                 _fps = fps;
                 _applied = false; // it will be once the limiter is there
                 Save();
-                if (on && _install == null) _install = _limiter.Install();
+                if (on && _install == null) StartInstall();
                 return;
             }
             if (!_lifted && (on || _on)) _limiter.Write(on ? fps : 0);
@@ -249,12 +271,13 @@ namespace LenovoPowerSwitch
                     if (parts[0] == "fps") _fps = Checked(value);
                     if (parts[0] == "own") _own = value == 1;
                     if (parts[0] == "lifted") _lifted = value == 1;
+                    if (parts[0] == "install") _wanted = value == 1;
                     if (parts[0] == "rtss") _applied = value == 1;
                 }
             }
             catch (IOException) { } // never used
         }
 
-        private void Save() => File.WriteAllText(_path, "on=" + (_on ? 1 : 0) + "\r\nfps=" + _fps + "\r\nown=" + (_own ? 1 : 0) + "\r\nlifted=" + (_lifted ? 1 : 0) + "\r\nrtss=" + (_applied ? 1 : 0) + "\r\n");
+        private void Save() => File.WriteAllText(_path, "on=" + (_on ? 1 : 0) + "\r\nfps=" + _fps + "\r\nown=" + (_own ? 1 : 0) + "\r\nlifted=" + (_lifted ? 1 : 0) + "\r\ninstall=" + (_wanted ? 1 : 0) + "\r\nrtss=" + (_applied ? 1 : 0) + "\r\n");
     }
 }
