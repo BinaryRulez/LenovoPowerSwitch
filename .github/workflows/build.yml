@@ -1,18 +1,46 @@
 name: Build
 
+# Pull request: a quick build and test. What passes is kept.
+# Merge: when src/LenovoPowerSwitch.csproj holds a version that has no release yet, what the pull request has built and tested is published as it is (.github/plan.sh).
+# The long tests are in long-test.yml.
+
 on:
   push:
     branches: [main]
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    runs-on: windows-latest
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.package.outputs.version }}
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+      run: ${{ steps.plan.outputs.run }}
+      todo: ${{ steps.plan.outputs.todo }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/plan.sh src/LenovoPowerSwitch.csproj release-windows
+
+  build:
+    needs: plan
+    if: contains(needs.plan.outputs.todo, 'release-windows')
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -20,7 +48,6 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet build src -c Release
       - run: dotnet test tests -c Release
-      - run: dotnet build testgame -c Release -o testgame/out
       - name: Package
         id: package
         shell: pwsh
@@ -33,39 +60,35 @@ jobs:
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content SHA256SUMS.txt
           Move-Item SHA256SUMS.txt dist
-      - name: Read the FPS of a real game window
-        shell: powershell
-        timeout-minutes: 3
-        run: ./test-fps.ps1 -Exe "$pwd\dist\LenovoPowerSwitch.exe" -Game "$pwd\testgame\out\TestGame.exe"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: overlay
-          path: overlay.png
       - name: Install, use, uninstall
         shell: pwsh
         timeout-minutes: 5
         run: ./test-install.ps1 -Exe "$pwd/dist/LenovoPowerSwitch.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: dist
+          name: release-windows
           path: dist/
 
   release:
-    needs: build
-    if: github.event_name == 'push'
+    needs: [plan, build]
+    # The build is skipped when the pull request has done it.
+    if: "!cancelled() && !failure() && needs.plan.outputs.publish == 'true'"
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: dist
+          name: release-windows
           path: dist
+          run-id: ${{ contains(needs.plan.outputs.todo, 'release-windows') && github.run_id || needs.plan.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Publish if this version is new
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "Already published"; exit 0; fi
           awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } on && /^## \[/ { exit } on' CHANGELOG.md > notes.md
