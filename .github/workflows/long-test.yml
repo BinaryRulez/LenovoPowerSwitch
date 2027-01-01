@@ -1,0 +1,41 @@
+name: Long tests
+
+# The images per second of a real game.
+# They run beside the quick ones, on every pull request. A release does not wait for them.
+
+on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: long-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  game:
+    name: Real game
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - run: dotnet build src -c Release
+      - run: dotnet build testgame -c Release -o testgame/out
+
+      - name: Read the FPS of a real game window
+        shell: powershell
+        timeout-minutes: 3
+        run: ./test-fps.ps1 -Exe "$pwd\src\bin\Release\net48\LenovoPowerSwitch.exe" -Game "$pwd\testgame\out\TestGame.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: overlay
+          path: overlay.png
